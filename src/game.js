@@ -4,6 +4,11 @@ const CONFIG = {
   MIN_ZOOM: 0.35,
   MAX_ZOOM: 2.6,
   TRAIL_TTL: 420,
+  // Density grows with distance r (in cells) from the origin:
+  //   p(r) = start + (DENSITY_MAX - start) * (1 - exp(-r / DENSITY_RAMP))
+  // At r = DENSITY_RAMP the world is ~63% of the way from start to max.
+  DENSITY_MAX: 0.3,
+  DENSITY_RAMP: 128,
   NUMBER_COLORS: {
     1: "#58a6ff",
     2: "#3fb950",
@@ -17,23 +22,56 @@ const CONFIG = {
 };
 
 /**
+ * 32-bit integer finalizer (lowbias32). Bijective, good avalanche.
+ */
+function mix32(h) {
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846ca68b);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+/**
+ * Deterministic uniform value in [0, 1) for a cell of a given world seed.
+ * Order of chunk generation does not matter: same (seed, gx, gy) -> same value.
+ */
+function cellRandom(seed, gx, gy) {
+  let h = mix32((seed ^ 0x9e3779b9) >>> 0);
+  h = mix32((h ^ gx) + 0x85ebca6b);
+  h = mix32((h ^ gy) + 0xc2b2ae35);
+  return h / 4294967296;
+}
+
+function randomSeed() {
+  return crypto.getRandomValues(new Uint32Array(1))[0];
+}
+
+function formatSeed(seed) {
+  return seed.toString(36).toUpperCase().padStart(7, "0");
+}
+
+/**
  * Procedural chunk storage, seam stitching, and BFS flood-fill logic.
  */
 class ChunkWorld {
-  constructor(density = 0.15625) {
-    this.density = density;
+  constructor(density = 0.15625, seed = randomSeed()) {
+    this.density = density; // starting density at the origin
+    this.seed = seed;
     this.chunks = new Map();
     this.firstMoveDone = false;
-    this.gameOver = false;
     this.clearedCount = 0;
+    this.hits = 0; // mines stepped on; non-fatal, play continues
   }
 
-  reset(density = this.density) {
+  reset(density = this.density, seed = randomSeed()) {
     this.density = density;
+    this.seed = seed;
     this.chunks.clear();
     this.firstMoveDone = false;
-    this.gameOver = false;
     this.clearedCount = 0;
+    this.hits = 0;
   }
 
   chunkKey(cx, cy) {
@@ -47,6 +85,13 @@ class ChunkWorld {
     const lx = ((gx % size) + size) % size;
     const ly = ((gy % size) + size) % size;
     return { cx, cy, lx, ly, idx: ly * size + lx };
+  }
+
+  densityAt(gx, gy) {
+    const start = this.density;
+    const max = Math.max(start, CONFIG.DENSITY_MAX);
+    const r = Math.hypot(gx + 0.5, gy + 0.5);
+    return start + (max - start) * (1 - Math.exp(-r / CONFIG.DENSITY_RAMP));
   }
 
   ensureChunk(cx, cy, safeZone = null) {
@@ -69,7 +114,8 @@ class ChunkWorld {
           Math.abs(gx - safeZone.gx) <= 1 &&
           Math.abs(gy - safeZone.gy) <= 1;
 
-        mines[ly * size + lx] = !inSafeZone && Math.random() < this.density ? 1 : 0;
+        mines[ly * size + lx] =
+          !inSafeZone && cellRandom(this.seed, gx, gy) < this.densityAt(gx, gy) ? 1 : 0;
       }
     }
 
@@ -119,8 +165,6 @@ class ChunkWorld {
   }
 
   revealCell(gx, gy) {
-    if (this.gameOver) return;
-
     if (!this.firstMoveDone) {
       this.firstMoveDone = true;
       this.ensureNeighborhood(gx, gy, { gx, gy });
@@ -135,7 +179,7 @@ class ChunkWorld {
     if (startChunk.mines[start.idx]) {
       startChunk.revealed[start.idx] = 1;
       startChunk.exploded[start.idx] = 1;
-      this.gameOver = true;
+      this.hits++;
       return;
     }
 
@@ -178,7 +222,7 @@ class ChunkWorld {
 
     while (true) {
       this.revealCell(x0, y0);
-      if (this.gameOver || (x0 === x1 && y0 === y1)) break;
+      if (x0 === x1 && y0 === y1) break;
       const e2 = 2 * err;
       if (e2 > -dy) {
         err -= dy;
@@ -390,7 +434,7 @@ class InputController {
     this.lastScreenY = e.clientY;
     const cell = this.renderer.screenToWorld(e.clientX, e.clientY);
     const state = this.world.getCellState(cell.gx, cell.gy);
-    if (e.button === 1 || e.button === 2 || this.spacePressed || state.revealed || this.world.gameOver) {
+    if (e.button === 1 || e.button === 2 || this.spacePressed || state.revealed) {
       this.gestureMode = "pan";
       this.canvas.style.cursor = "grabbing";
     } else {
@@ -452,12 +496,17 @@ class GameApp {
       seamsBtn: document.getElementById("seamsBtn"),
       centerBtn: document.getElementById("centerBtn"),
       resetBtn: document.getElementById("resetBtn"),
-      toastResetBtn: document.getElementById("toastResetBtn"),
-      gameOverToast: document.getElementById("gameOverToast"),
+      hitToast: document.getElementById("hitToast"),
+      hitsStat: document.getElementById("hitsStat"),
       clearedStat: document.getElementById("clearedStat"),
       chunksStat: document.getElementById("chunksStat"),
-      zoomStat: document.getElementById("zoomStat")
-    }; this.world = new ChunkWorld(parseFloat(this.ui.densitySelect.value));
+      zoomStat: document.getElementById("zoomStat"),
+      densityStat: document.getElementById("densityStat"),
+      seedStat: document.getElementById("seedStat")
+    };
+    this.lastDensityText = "";
+    this.lastHits = 0;
+    this.hitToastTimer = null; this.world = new ChunkWorld(parseFloat(this.ui.densitySelect.value));
     this.renderer = new BoardRenderer(this.canvas, this.world);
     this.input = new InputController(this.canvas, this.world, this.renderer, () => this.syncHUD()); this.bindUI();
     window.addEventListener("resize", () => this.renderer.resize());
@@ -479,20 +528,44 @@ class GameApp {
       this.renderer.camY = 0;
     });
     this.ui.resetBtn.addEventListener("click", () => this.resetGame());
-    this.ui.toastResetBtn.addEventListener("click", () => this.resetGame());
   }
   resetGame(density = this.world.density) {
     this.world.reset(density);
     this.renderer.trail.length = 0;
+    this.lastHits = 0;
+    clearTimeout(this.hitToastTimer);
+    this.ui.hitToast.classList.remove("show");
     this.syncHUD();
   }
   syncHUD() {
     this.ui.clearedStat.textContent = this.world.clearedCount;
     this.ui.chunksStat.textContent = this.world.chunks.size;
     this.ui.zoomStat.textContent = `${Math.round(this.renderer.zoom * 100)}%`;
-    this.ui.gameOverToast.classList.toggle("show", this.world.gameOver);
+    this.ui.seedStat.textContent = formatSeed(this.world.seed);
+    this.ui.hitsStat.textContent = this.world.hits;
+    this.ui.hitsStat.classList.toggle("danger", this.world.hits > 0);
+    if (this.world.hits > this.lastHits) this.flashHitToast();
+    this.lastHits = this.world.hits;
+  }
+  flashHitToast() {
+    const toast = this.ui.hitToast;
+    toast.classList.remove("show");
+    void toast.offsetWidth; // restart the CSS animation on rapid consecutive hits
+    toast.classList.add("show");
+    clearTimeout(this.hitToastTimer);
+    this.hitToastTimer = setTimeout(() => toast.classList.remove("show"), 1400);
+  }
+  // Density under the camera centre; cheap, so refreshed per frame (covers panning).
+  syncDensity() {
+    const p = this.world.densityAt(Math.floor(this.renderer.camX), Math.floor(this.renderer.camY));
+    const text = `${(p * 100).toFixed(1)}%`;
+    if (text !== this.lastDensityText) {
+      this.lastDensityText = text;
+      this.ui.densityStat.textContent = text;
+    }
   }
   loop(now) {
+    this.syncDensity();
     this.renderer.render(now);
     requestAnimationFrame((t) => this.loop(t));
   }

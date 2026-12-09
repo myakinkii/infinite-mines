@@ -14,9 +14,9 @@
         <span class="badge">NO-FLAG</span>
       </div>
 
-      <select id="densitySelect" title="Mine Density Preset">
-        <option value="0.15625">Intermediate (40/256 · 15.6%)</option>
-        <option value="0.20625">Expert (99/480 · 20.6%)</option>
+      <select id="densitySelect" title="Starting mine density at the origin (grows with distance)">
+        <option value="0.15625">Intermediate (start 15.6%)</option>
+        <option value="0.20625">Expert (start 20.6%)</option>
       </select>
 
       <button id="seamsBtn" title="Toggle chunk stitch seams">Seams: Off</button>
@@ -30,8 +30,20 @@
         <span class="stat-value" id="clearedStat">0</span>
       </div>
       <div class="stat">
+        <span class="stat-label">Hits</span>
+        <span class="stat-value" id="hitsStat">0</span>
+      </div>
+      <div class="stat">
         <span class="stat-label">Chunks</span>
         <span class="stat-value" id="chunksStat">0</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Density</span>
+        <span class="stat-value" id="densityStat">0%</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Seed</span>
+        <span class="stat-value" id="seedStat">—</span>
       </div>
       <div class="stat">
         <span class="stat-label">Zoom</span>
@@ -40,9 +52,8 @@
     </div>
   </header>
 
-  <div class="toast" id="gameOverToast">
-    <span>💥 Hit a mine!</span>
-    <button id="toastResetBtn">New World</button>
+  <div class="toast" id="hitToast">
+    <span>💥 Mine hit — keep going!</span>
   </div>
 
   <footer class="hint">
