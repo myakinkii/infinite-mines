@@ -145,7 +145,7 @@ button.active {
 
 .toast {
   position: fixed;
-  top: 72px;
+  bottom: 56px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(248, 81, 73, 0.16);
@@ -171,6 +171,12 @@ button.active {
 @keyframes toast-pop {
   from { opacity: 0; transform: translate(-50%, -6px) scale(0.96); }
   to   { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+.toast.success {
+  background: rgba(63, 185, 80, 0.16);
+  border-color: #3fb950;
+  color: #7ee787;
 }
 
 .stat-value.danger {

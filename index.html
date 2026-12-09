@@ -19,6 +19,14 @@
         <option value="0.20625">Expert (start 20.6%)</option>
       </select>
 
+      <select id="rampSelect" title="How fast density rises with distance from the origin">
+        <option value="gentle">Ramp: Gentle</option>
+        <option value="normal" selected>Ramp: Normal</option>
+        <option value="steep">Ramp: Steep</option>
+      </select>
+
+      <button id="roadsBtn" class="active" title="Toggle road graph between openings">Roads: On</button>
+      <button id="clustersBtn" title="Toggle pocket cluster colouring and centres">Clusters: Off</button>
       <button id="seamsBtn" title="Toggle chunk stitch seams">Seams: Off</button>
       <button id="centerBtn" title="Re-center camera to origin (0,0)">Origin</button>
       <button id="resetBtn" title="Start a fresh infinite world">New World</button>
@@ -32,6 +40,18 @@
       <div class="stat">
         <span class="stat-label">Hits</span>
         <span class="stat-value" id="hitsStat">0</span>
+      </div>
+      <div class="stat" title="Chunks with every safe cell open (their mines are disabled)">
+        <span class="stat-label">Solved</span>
+        <span class="stat-value" id="solvedStat">0</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Clusters</span>
+        <span class="stat-value" id="clustersStat">0</span>
+      </div>
+      <div class="stat" title="Road graph: vertices · edges">
+        <span class="stat-label">Graph</span>
+        <span class="stat-value" id="graphStat">0·0</span>
       </div>
       <div class="stat">
         <span class="stat-label">Chunks</span>
@@ -52,8 +72,8 @@
     </div>
   </header>
 
-  <div class="toast" id="hitToast">
-    <span>💥 Mine hit — keep going!</span>
+  <div class="toast" id="toast">
+    <span id="toastText"></span>
   </div>
 
   <footer class="hint">
