@@ -27,8 +27,19 @@ const CONFIG = {
   // granted as the cluster grows, to whoever owns the settlement.
   CELLS_PER_UNIT: 5,
   // Each harvested number >= REINFORCE_MIN_DIGIT gives 1 unit to the green town
-  // whose cluster holds the number cell (1s give none).
+  // whose cluster holds the number cell (1s give none). Same rule for hits: each
+  // number >= REINFORCE_MIN_DIGIT around a hit mine gives the enemy 1 unit.
   REINFORCE_MIN_DIGIT: 2,
+  // Kingdom clock: every TICK_MS each green/amber town takes one action
+  // (attack > collect > move), starting at the first click.
+  TICK_MS: 1000,
+  // Upkeep: every UPKEEP_EVERY_TICKS ticks, towns of these sides lose 1 unit (never below 1),
+  // but only while at least one amber town exists (peace costs nothing).
+  UPKEEP_EVERY_TICKS: 10,
+  UPKEEP_SIDES: ["player"],
+  // Festering: every FESTER_EVERY_TICKS ticks, grey towns in a chunk that was hit but
+  // is not cleared yet gain 1 unit. Waiting to "activate" a hit chunk feeds the enemy.
+  FESTER_EVERY_TICKS: 10,
   // The four chunks around the origin. All cleared tainted (amber) at once = the kingdom falls.
   HEARTLAND: [[-1, -1], [0, -1], [-1, 0], [0, 0]],
   OWNER_COLORS: { player: "#2ea043", enemy: "#d29922", neutral: "#8b949e" },
@@ -94,8 +105,12 @@ class ChunkWorld {
     this.solvedLog = []; // { cx, cy, mines, clean } per newly solved chunk, drained by the app
     this.claimedMines = 0;
     this.claimedTotal = 0; // total resources harvested (sum of harvested numbers)
+    this.enemyHarvest = 0; // numbers harvested by enemy towns
     this.resources = new Array(9).fill(0); // resources[d] = harvested number cells showing d
     this.revealedLog = []; // newly opened safe cells [x, y, ...], drained each update
+    // (gx, gy) -> owner of the settlement whose land holds this open cell, or null.
+    // Installed by the app from the Realm; lets conquered land be claimed before the whole chunk is.
+    this.landOwner = null;
   }
 
   reset(density = this.density, seed = randomSeed(), ramp = this.ramp, mode = this.mode) {
@@ -112,6 +127,7 @@ class ChunkWorld {
     this.solvedLog = [];
     this.claimedMines = 0;
     this.claimedTotal = 0;
+    this.enemyHarvest = 0;
     this.resources = new Array(9).fill(0);
     this.revealedLog = [];
   }
@@ -222,7 +238,8 @@ class ChunkWorld {
       safeLeft: total - mineCount,
       hits: 0,
       disabled: false, // solved: every safe cell open, mines defused
-      tainted: false // a mine was hit here and the chunk has not been reconquered
+      tainted: false, // a mine was hit here and the chunk has not been reconquered
+      craters: [] // { gx, gy, bonus, applied } per hit: enemy units, paid out when the chunk is cleared
     };
     this.chunks.set(key, chunk);
     return chunk;
@@ -251,16 +268,53 @@ class ChunkWorld {
     const mine = chunk.mines[idx] === 1;
     const exploded = chunk.exploded[idx] === 1;
     const disabled = chunk.disabled && mine && !exploded; // defused: can no longer be hit
+    // Green if the chunk is clean, or (kingdom) the mine borders land held by one of your towns.
+    const clean = disabled && (!chunk.tainted || this.bordersOwnLand(gx, gy));
     return {
       exists: true,
       mine,
       revealed: chunk.revealed[idx] === 1,
       exploded,
       disabled,
-      clean: disabled && !chunk.tainted, // green; otherwise amber (tainted)
+      clean, // otherwise amber (tainted)
       claimed: chunk.claimed[idx] === 1,
-      claimable: disabled && !chunk.tainted && this.mode === "kingdom" && chunk.claimed[idx] === 0
+      claimable: clean && this.mode === "kingdom" && chunk.claimed[idx] === 0
     };
+  }
+
+  isOwnLand(gx, gy, side = "player") {
+    return this.mode === "kingdom" && this.landOwner !== null && this.landOwner(gx, gy) === side;
+  }
+
+  bordersOwnLand(gx, gy, side = "player") {
+    if (this.mode !== "kingdom" || this.landOwner === null) return false;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if ((dx || dy) && this.landOwner(gx + dx, gy + dy) === side) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Enemy conquest: the chunk is tainted again (amber), as if a mine had been hit. */
+  taintChunk(cx, cy) {
+    const chunk = this.chunks.get(this.chunkKey(cx, cy));
+    if (!chunk || chunk.tainted) return false;
+    chunk.tainted = true;
+    return true;
+  }
+
+  /**
+   * Can `side` claim the defused mine at (gx, gy)? Player: clean chunk, or the mine
+   * borders player land. Enemy: the mine borders enemy land.
+   */
+  canClaim(gx, gy, side = "player") {
+    if (this.mode !== "kingdom") return false;
+    const { cx, cy, idx } = this.toChunkCoords(gx, gy);
+    const chunk = this.chunks.get(this.chunkKey(cx, cy));
+    if (!chunk || !chunk.disabled || !chunk.mines[idx] || chunk.exploded[idx] || chunk.claimed[idx]) return false;
+    if (side === "player") return !chunk.tainted || this.bordersOwnLand(gx, gy, "player");
+    return this.bordersOwnLand(gx, gy, "enemy");
   }
 
   // Mines never change after generation, so counts are cached per cell.
@@ -290,19 +344,19 @@ class ChunkWorld {
   }
 
   /**
-   * Claim a defused mine in a clean chunk (kingdom mode). Greedy harvest: the
-   * mine takes every not-yet-harvested number cell around it, as long as that
-   * cell lies in a clean cleared chunk. Each number cell is harvested once, so
+   * Claim a defused mine for `side` (kingdom mode; see canClaim): the player in a
+   * clean chunk or bordering player land, the enemy bordering enemy land. Greedy harvest: the mine takes every
+   * not-yet-harvested number cell around it that lies in a clean cleared chunk
+   * or on your towns' land. Each number cell is harvested once, so
    * neighbouring mines claimed later get only what is left.
    * Returns { value, harvested: [x, y, ...] }, or null if not claimable.
    */
-  claimMine(gx, gy) {
-    if (this.mode !== "kingdom") return null;
+  claimMine(gx, gy, side = "player") {
+    if (!this.canClaim(gx, gy, side)) return null;
     const { cx, cy, idx } = this.toChunkCoords(gx, gy);
     const chunk = this.chunks.get(this.chunkKey(cx, cy));
-    if (!chunk || !chunk.disabled || chunk.tainted || !chunk.mines[idx] || chunk.claimed[idx]) return null;
     chunk.claimed[idx] = 1;
-    this.claimedMines++;
+    if (side === "player") this.claimedMines++;
 
     let value = 0;
     const harvested = [];
@@ -313,16 +367,19 @@ class ChunkWorld {
         const ny = gy + dy;
         const loc = this.toChunkCoords(nx, ny);
         const nc = this.chunks.get(this.chunkKey(loc.cx, loc.cy));
-        if (!nc || !nc.disabled || nc.tainted || nc.mines[loc.idx] || nc.claimed[loc.idx]) continue;
+        if (!nc || !nc.disabled || nc.mines[loc.idx] || nc.claimed[loc.idx]) continue;
+        // Player: clean land or own land. Enemy: only its own land.
+        if (side === "player" ? nc.tainted && !this.isOwnLand(nx, ny) : !this.isOwnLand(nx, ny, "enemy")) continue;
         const n = this.countAdjacentMines(nx, ny);
         if (n === 0) continue;
         nc.claimed[loc.idx] = 1;
-        this.resources[n]++;
+        if (side === "player") this.resources[n]++;
         value += n;
         harvested.push(nx, ny);
       }
     }
-    this.claimedTotal += value;
+    if (side === "player") this.claimedTotal += value;
+    else this.enemyHarvest += value;
     return { value, harvested };
   }
 
@@ -344,6 +401,15 @@ class ChunkWorld {
       startChunk.exploded[start.idx] = 1;
       startChunk.hits++;
       startChunk.tainted = true; // decides amber vs green once the chunk is cleared
+      // Enemy bonus: 1 unit per surrounding number >= REINFORCE_MIN_DIGIT (mirror of harvesting).
+      let bonus = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if ((dx || dy) && !this.getCellState(gx + dx, gy + dy).mine &&
+              this.countAdjacentMines(gx + dx, gy + dy) >= CONFIG.REINFORCE_MIN_DIGIT) bonus++;
+        }
+      }
+      startChunk.craters.push({ gx, gy, bonus, applied: false });
       this.hits++;
       return;
     }
@@ -654,6 +720,42 @@ class Realm {
     return n;
   }
 
+  /**
+   * Pay out crater bonuses of a cleared tainted chunk: each crater's units go to
+   * the enemy town whose land touches it, else the nearest enemy town in the chunk.
+   * Returns [{ id, units }].
+   */
+  applyCraters(cx, cy) {
+    const chunk = this.world.chunks.get(`${cx},${cy}`);
+    if (!chunk || !chunk.tainted) return [];
+    const amber = this.settlements().filter((c) => c.owner === "enemy" && c.cx === cx && c.cy === cy);
+    const out = [];
+    for (const crater of chunk.craters) {
+      if (crater.applied || crater.bonus === 0 || amber.length === 0) continue;
+      let town = null;
+      for (let dy = -1; dy <= 1 && !town; dy++) {
+        for (let dx = -1; dx <= 1 && !town; dx++) {
+          const c = this.get(this.idAt(crater.gx + dx, crater.gy + dy));
+          if (c && amber.includes(c)) town = c;
+        }
+      }
+      if (!town) {
+        let bestD = Infinity;
+        for (const c of amber) {
+          const d = (c.gx - crater.gx) ** 2 + (c.gy - crater.gy) ** 2;
+          if (d < bestD) {
+            bestD = d;
+            town = c;
+          }
+        }
+      }
+      town.units += crater.bonus;
+      crater.applied = true;
+      out.push({ id: town.id, units: crater.bonus });
+    }
+    return out;
+  }
+
   /** Move all but one unit from own settlement `fromId` to own road neighbour `toId`. */
   move(fromId, toId) {
     const from = this.get(fromId);
@@ -702,13 +804,13 @@ class Realm {
   /**
    * Harvest reinforcements: each harvested number cell ([x, y, ...]) showing
    * REINFORCE_MIN_DIGIT or more adds 1 unit to the town whose cluster holds it,
-   * if that town is yours. Returns [{ id, units }] per reinforced town.
+   * if that town belongs to `side`. Returns [{ id, units }] per reinforced town.
    */
-  reinforceFromHarvest(harvested) {
+  reinforceFromHarvest(harvested, side = "player") {
     const gains = new Map();
     for (let i = 0; i < harvested.length; i += 2) {
       const c = this.get(this.idAt(harvested[i], harvested[i + 1]));
-      if (!c || c.owner !== "player") continue;
+      if (!c || c.owner !== side) continue;
       if (this.world.countAdjacentMines(harvested[i], harvested[i + 1]) < CONFIG.REINFORCE_MIN_DIGIT) continue;
       gains.set(c.id, (gains.get(c.id) || 0) + 1);
     }
@@ -718,6 +820,188 @@ class Realm {
       out.push({ id, units });
     }
     return out;
+  }
+
+  /**
+   * Attack `targetId` with the given towns (all of the opposite owner), each sending
+   * all but one unit. Bigger number wins and keeps the difference.
+   */
+  strike(targetId, attackerIds) {
+    const target = this.get(targetId);
+    const from = attackerIds.map((id) => this.get(id)).filter((c) => c && c.units >= 2);
+    if (!target || from.length === 0) return null;
+    const side = from[0].owner;
+    if (!(side === "player" || side === "enemy") || target.owner === side || target.owner === "neutral") return null;
+    let force = 0;
+    for (const c of from) {
+      force += c.units - 1;
+      c.units = 1;
+    }
+    const defenders = target.units;
+    const captured = force > defenders;
+    if (captured) {
+      target.owner = side;
+      target.units = force - defenders;
+    } else {
+      target.units = defenders - force;
+    }
+    return { captured, force, defenders, side, target: targetId, from: from.map((c) => c.id) };
+  }
+
+  // Road distance (in hops through `side`'s own towns) to that side's front line:
+  // own towns with a road to an enemy town.
+  frontDistance(side) {
+    const foe = side === "player" ? "enemy" : "player";
+    const dist = new Map();
+    const queue = [];
+    for (const c of this.clusters.values()) {
+      if (c.owner !== side) continue;
+      if (this.neighbors(c.id).some((id) => this.get(id).owner === foe)) {
+        dist.set(c.id, 0);
+        queue.push(c.id);
+      }
+    }
+    for (let head = 0; head < queue.length; head++) {
+      const id = queue[head];
+      for (const n of this.neighbors(id)) {
+        if (dist.has(n) || this.get(n).owner !== side) continue;
+        dist.set(n, dist.get(id) + 1);
+        queue.push(n);
+      }
+    }
+    return dist;
+  }
+
+  // Nearest mine (to the seat) that `town` may claim, bordering its own land.
+  nearestClaim(town) {
+    let best = null;
+    let bestD = Infinity;
+    const seen = new Set();
+    for (let i = 0; i < town.xs.length; i++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = town.xs[i] + dx;
+          const y = town.ys[i] + dy;
+          const k = packCell(x, y);
+          if (seen.has(k)) continue;
+          seen.add(k);
+          if (!this.world.canClaim(x, y, town.owner)) continue;
+          const d = (x - town.gx) ** 2 + (y - town.gy) ** 2;
+          if (d < bestD || (d === bestD && (x < best.gx || (x === best.gx && y < best.gy)))) {
+            bestD = d;
+            best = { gx: x, gy: y };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * One kingdom tick. Every green/amber town takes one action, decided from a
+   * snapshot of garrisons at the start of the tick:
+   *   attack  - pool with same-side road neighbours of a beatable enemy town,
+   *   collect - claim the nearest mine bordering its land (harvest -> units),
+   *   move    - send spare units one road closer to its side's front line.
+   * Resolution: collects, moves, upkeep, festering, then attacks (side order alternates by tick).
+   * Returns a list of events for the UI.
+   */
+  tick(tickNo) {
+    const events = [];
+    const towns = this.settlements()
+      .filter((c) => c.owner === "player" || c.owner === "enemy")
+      .sort((a, b) => a.id - b.id);
+    const snap = new Map(towns.map((c) => [c.id, c.units]));
+    const foeOf = (side) => (side === "player" ? "enemy" : "player");
+    const busy = new Set();
+
+    // 1. Plan attacks per side: best margins first, each town joins at most one.
+    const plans = { player: [], enemy: [] };
+    for (const side of ["player", "enemy"]) {
+      const options = [];
+      for (const t of towns) {
+        if (t.owner !== foeOf(side)) continue;
+        const sup = this.neighbors(t.id)
+          .map((id) => this.get(id))
+          .filter((c) => c.owner === side && snap.get(c.id) >= 2);
+        const force = sup.reduce((n, c) => n + snap.get(c.id) - 1, 0);
+        if (force > snap.get(t.id)) options.push({ t, sup, margin: force - snap.get(t.id) });
+      }
+      options.sort((a, b) => b.margin - a.margin || a.t.id - b.t.id);
+      for (const { t, sup } of options) {
+        const free = sup.filter((c) => !busy.has(c.id));
+        const force = free.reduce((n, c) => n + snap.get(c.id) - 1, 0);
+        if (force <= snap.get(t.id)) continue;
+        for (const c of free) busy.add(c.id);
+        plans[side].push({ target: t.id, attackers: free.map((c) => c.id) });
+      }
+    }
+
+    // 2. Collect: idle towns claim the nearest mine on their land.
+    for (const c of towns) {
+      if (busy.has(c.id)) continue;
+      const spot = this.nearestClaim(c);
+      if (!spot) continue;
+      const res = this.world.claimMine(spot.gx, spot.gy, c.owner);
+      if (!res) continue;
+      busy.add(c.id);
+      const gains = this.reinforceFromHarvest(res.harvested, c.owner);
+      events.push({ kind: "collect", side: c.owner, town: c.id, spot, value: res.value, gains });
+    }
+
+    // 3. Move: idle towns behind the front send spare units one road forward.
+    const front = { player: this.frontDistance("player"), enemy: this.frontDistance("enemy") };
+    for (const c of towns) {
+      if (busy.has(c.id) || snap.get(c.id) < 2) continue;
+      const dist = front[c.owner];
+      const d = dist.get(c.id);
+      if (d === undefined || d === 0) continue;
+      const next = this.neighbors(c.id)
+        .filter((id) => this.get(id).owner === c.owner && dist.get(id) === d - 1)
+        .sort((a, b) => a - b)[0];
+      if (next === undefined) continue;
+      const sent = Math.min(snap.get(c.id), c.units) - 1;
+      if (sent < 1) continue;
+      c.units -= sent;
+      this.get(next).units += sent;
+      events.push({ kind: "move", side: c.owner, from: c.id, to: next, sent });
+    }
+
+    // 4. Upkeep, only while the enemy holds at least one town.
+    if (tickNo % CONFIG.UPKEEP_EVERY_TICKS === 0 && towns.some((c) => c.owner === "enemy")) {
+      for (const c of towns) {
+        if (!CONFIG.UPKEEP_SIDES.includes(c.owner) || c.units <= 1) continue;
+        c.units -= 1;
+        events.push({ kind: "upkeep", side: c.owner, town: c.id });
+      }
+    }
+
+    // 5. Festering: undecided towns in hit-but-uncleared chunks grow (future enemies).
+    if (tickNo % CONFIG.FESTER_EVERY_TICKS === 0) {
+      for (const c of this.clusters.values()) {
+        if (c.owner !== "neutral" || !this.world.isTainted(c.cx, c.cy)) continue;
+        c.units += 1;
+        events.push({ kind: "fester", town: c.id });
+      }
+    }
+
+    // 6. Attacks. Plans may be stale after earlier strikes; re-check ownership.
+    const order = tickNo % 2 === 0 ? ["player", "enemy"] : ["enemy", "player"];
+    for (const side of order) {
+      for (const plan of plans[side]) {
+        const target = this.get(plan.target);
+        if (!target || target.owner !== foeOf(side)) continue;
+        const attackers = plan.attackers.filter((id) => this.get(id).owner === side);
+        const res = this.strike(plan.target, attackers);
+        if (!res) continue;
+        events.push({ kind: "attack", ...res });
+        if (res.captured) {
+          if (side === "enemy") this.world.taintChunk(target.cx, target.cy);
+          else if (this.chunkSecured(target.cx, target.cy)) this.world.purifyChunk(target.cx, target.cy);
+        }
+      }
+    }
+    return events;
   }
 
   /** True if no enemy settlement remains in chunk (cx, cy) (and at least one settlement is there). */
@@ -1081,7 +1365,7 @@ class BoardRenderer {
       ctx.lineWidth = 3;
       ctx.strokeStyle = "rgba(13, 17, 23, 0.9)";
       ctx.strokeText(p.text, x, y);
-      ctx.fillStyle = p.text === "+0" ? "#8b949e" : "#7ee787";
+      ctx.fillStyle = p.text === "+0" || p.text === "−1" ? "#8b949e" : p.text.endsWith("☠") ? "#e3b341" : "#7ee787";
       ctx.fillText(p.text, x, y);
     }
     ctx.restore();
@@ -1139,17 +1423,18 @@ class BoardRenderer {
 
           if (state.mine) {
             glyphs.push(0, sx + tilePx / 2, sy + tilePx / 2);
-          } else if (!state.claimed) {
-            // Harvested numbers are gone: the cell reads as plain ground.
+          } else {
+            // Harvested numbers stay as faint digits (still needed for sweeping across seams).
             const adj = world.countAdjacentMines(gx, gy);
-            if (adj > 0) glyphs.push(adj, sx + tilePx / 2, sy + tilePx / 2);
+            if (adj > 0) glyphs.push(state.claimed ? adj + 100 : adj, sx + tilePx / 2, sy + tilePx / 2);
           }
         } else if (state.disabled && state.claimed) {
-          // Claimed mine: plain ground, no mark.
+          // Claimed mine: ground with a faint dot, so the numbers around it still add up.
           ctx.fillStyle = OPEN_BASE;
           ctx.beginPath();
           ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.12));
           ctx.fill();
+          glyphs.push(-4, sx + tilePx / 2, sy + tilePx / 2);
         } else if (state.disabled) {
           // Green = clean, amber = tainted.
           const look = state.clean ? DEFUSED.clean : DEFUSED.tainted;
@@ -1212,6 +1497,16 @@ class BoardRenderer {
         ctx.beginPath();
         ctx.arc(glyphs[i + 1], glyphs[i + 2], tilePx * 0.07, 0, Math.PI * 2);
         ctx.fill();
+      } else if (kind === -4) {
+        ctx.fillStyle = "rgba(139, 148, 158, 0.35)";
+        ctx.beginPath();
+        ctx.arc(glyphs[i + 1], glyphs[i + 2], Math.max(1.5, tilePx * 0.11), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (kind > 100) {
+        ctx.globalAlpha = 0.28;
+        ctx.fillStyle = CONFIG.NUMBER_COLORS[kind - 100] || "#e6edf3";
+        ctx.fillText(String(kind - 100), glyphs[i + 1], glyphs[i + 2] + 1);
+        ctx.globalAlpha = 1;
       } else if (kind === 0) {
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
@@ -1313,6 +1608,14 @@ class BoardRenderer {
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      if (v.owner === "neutral" && this.world.isTainted(v.cx, v.cy)) {
+        // Festering: undecided, but its chunk was hit.
+        ctx.strokeStyle = CONFIG.OWNER_COLORS.enemy;
+        ctx.lineWidth = Math.max(1.5, tilePx * 0.09);
+        ctx.beginPath();
+        ctx.arc(x, y, r - ctx.lineWidth / 2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       const helping = threat && helpers.includes(v);
       if ((sel && (v.id === sel.id || targets.has(v.id))) || helping) {
         ctx.strokeStyle = sel && v.id === sel.id ? "#ffffff" : helping ? "#3fb950" : "#a5d6ff";
@@ -1532,6 +1835,8 @@ class GameApp {
       fallenStats: document.getElementById("fallenStats"),
       replayBtn: document.getElementById("replayBtn"),
       fallenNewBtn: document.getElementById("fallenNewBtn"),
+      pauseBtn: document.getElementById("pauseBtn"),
+      clockStat: document.getElementById("clockStat"),
       resourcesBox: document.getElementById("resourcesBox"),
       toastText: document.getElementById("toastText"),
       seamsBtn: document.getElementById("seamsBtn"),
@@ -1559,6 +1864,14 @@ class GameApp {
     );
     document.body.dataset.mode = this.world.mode;
     this.realm = new Realm(this.world);
+    this.tickNo = 0;
+    this.tickAccum = 0;
+    this.lastFrame = 0;
+    this.paused = false;
+    this.world.landOwner = (gx, gy) => {
+      const c = this.realm.clusters.get(this.realm.idAt(gx, gy));
+      return c ? c.owner : null;
+    };
     this.lastPocketUpdate = 0;
     this.renderer = new BoardRenderer(this.canvas, this.world, this.realm);
     this.input = new InputController(
@@ -1609,6 +1922,11 @@ class GameApp {
       this.renderer.camY = 0;
     });
     this.ui.resetBtn.addEventListener("click", () => this.resetGame());
+    this.ui.pauseBtn.addEventListener("click", () => {
+      this.paused = !this.paused;
+      this.ui.pauseBtn.textContent = this.paused ? "▶ Resume" : "❚❚ Pause";
+      this.ui.pauseBtn.classList.toggle("active", this.paused);
+    });
     this.ui.replayBtn.addEventListener("click", () => this.resetGame(this.world.density, this.world.seed));
     this.ui.fallenNewBtn.addEventListener("click", () => this.resetGame());
   }
@@ -1622,6 +1940,8 @@ class GameApp {
     this.ui.fallen.classList.remove("show");
     document.body.dataset.mode = this.world.mode;
     this.realm.reset();
+    this.tickNo = 0;
+    this.tickAccum = 0;
     this.renderer.trail.length = 0;
     this.renderer.popups.length = 0;
     this.lastHits = 0;
@@ -1646,6 +1966,8 @@ class GameApp {
     }
     this.ui.townsStat.innerHTML = `<span class="own">${mine}</span>·<span class="foe">${enemy}</span>`;
     this.ui.armyStat.textContent = army;
+    const secs = this.tickNo * (CONFIG.TICK_MS / 1000);
+    this.ui.clockStat.textContent = `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}`;
     this.ui.heartStat.innerHTML = CONFIG.HEARTLAND.map(([cx, cy]) => {
       const st = this.world.chunkStatus(cx, cy);
       return `<i class="${st === "tainted" ? "foe" : st === "clean" ? "own" : ""}"></i>`;
@@ -1669,6 +1991,39 @@ class GameApp {
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => toast.classList.remove("show"), ms);
   }
+  // One kingdom tick: towns act on their own; show what happened.
+  runTick() {
+    this.tickNo++;
+    const r = this.renderer;
+    let lost = 0;
+    let won = 0;
+    for (const ev of this.realm.tick(this.tickNo)) {
+      if (ev.kind === "collect") {
+        for (const { id, units } of ev.gains) {
+          const town = this.realm.get(id);
+          r.addPopup(town.gx, town.gy, ev.side === "player" ? `+${units}⚑` : `+${units}☠`);
+        }
+      } else if (ev.kind === "fester") {
+        const town = this.realm.get(ev.town);
+        r.addPopup(town.gx, town.gy, "+1☠");
+      } else if (ev.kind === "upkeep") {
+        const town = this.realm.get(ev.town);
+        r.addPopup(town.gx, town.gy, "−1");
+      } else if (ev.kind === "attack") {
+        const t = this.realm.get(ev.target);
+        r.addPopup(t.gx, t.gy, ev.captured ? `⚔${ev.force}>${ev.defenders}` : `⚔${ev.force}≤${ev.defenders}`);
+        if (ev.captured && ev.side === "enemy") lost++;
+        if (ev.captured && ev.side === "player") won++;
+      }
+    }
+    if (lost) this.flashToast(`🔥 The enemy took ${lost} of your town${lost === 1 ? "" : "s"}!`, "danger", 2000);
+    else if (won) this.flashToast(`🏰 Your armies took ${won} town${won === 1 ? "" : "s"}`, "success", 1600);
+    const sel = r.selected !== null ? this.realm.get(r.selected) : null;
+    if (sel && sel.owner !== "player") r.selected = null;
+    if (CONFIG.HEARTLAND.every(([cx, cy]) => this.world.chunkStatus(cx, cy) === "tainted")) this.fall();
+    this.syncHUD();
+  }
+
   // Click on open ground: attack an enemy settlement with every road-connected
   // garrison, or select one of yours and click a road neighbour to move units.
   handleTap(wx, wy) {
@@ -1751,9 +2106,15 @@ class GameApp {
     const kingdom = this.world.mode === "kingdom";
     let green = 0;
     let amber = 0;
+    let enemyBonus = 0;
     for (const c of solved) {
       if (!kingdom) continue;
       this.realm.settleChunk(c.cx, c.cy);
+      for (const { id, units } of this.realm.applyCraters(c.cx, c.cy)) {
+        const town = this.realm.get(id);
+        this.renderer.addPopup(town.gx, town.gy, `+${units}☠`);
+        enemyBonus += units;
+      }
       // Count every settlement there (some may have been founded already decided this tick).
       for (const v of this.realm.settlements()) {
         if (v.cx !== c.cx || v.cy !== c.cy) continue;
@@ -1774,7 +2135,8 @@ class GameApp {
       const towns = green ? `, ${plural(green, "settlement")} joined you` : "";
       this.flashToast(`🛡️ ${what} clean — ${plural(mines, "mine")} to claim${towns}`, "success", 2600);
     } else {
-      const towns = amber ? `${plural(amber, "settlement")} to conquer` : "no settlement to conquer";
+      const bonus = enemyBonus ? ` (+${enemyBonus} from craters)` : "";
+      const towns = amber ? `${plural(amber, "settlement")} to conquer${bonus}` : "no settlement to conquer";
       const extra = cleanMines ? ` · ${plural(cleanMines, "mine")} to claim elsewhere` : "";
       this.flashToast(`⚔️ ${what} after a hit — ${towns}${extra}`, "warn", 2800);
     }
@@ -1789,7 +2151,8 @@ class GameApp {
     const w = this.world;
     this.ui.fallenStats.innerHTML =
       `Seed <b>${formatSeed(w.seed)}</b> · cleared ${w.clearedCount} · solved ${w.solvedChunks} · ` +
-      `resources ${w.claimedTotal} · settlements ${this.realm.settlements().length}`;
+      `resources ${w.claimedTotal} · enemy harvest ${w.enemyHarvest} · ` +
+      `lasted ${this.ui.clockStat.textContent}`;
     this.ui.fallen.classList.add("show");
   }
 
@@ -1803,6 +2166,16 @@ class GameApp {
     }
   }
   loop(now) {
+    // Kingdom clock: starts at the first click, stops on pause or fall.
+    const dt = this.lastFrame ? Math.min(250, now - this.lastFrame) : 0;
+    this.lastFrame = now;
+    if (this.world.mode === "kingdom" && this.world.firstMoveDone && !this.fallen && !this.paused) {
+      this.tickAccum += dt;
+      while (this.tickAccum >= CONFIG.TICK_MS) {
+        this.tickAccum -= CONFIG.TICK_MS;
+        this.runTick();
+      }
+    }
     // Pocket partitioning is throttled: swipes reveal cells many times per second.
     if (now - this.lastPocketUpdate >= CONFIG.POCKET_UPDATE_MS) {
       this.lastPocketUpdate = now;

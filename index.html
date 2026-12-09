@@ -30,6 +30,7 @@
         <option value="steep">Ramp: Steep</option>
       </select>
 
+      <button id="pauseBtn" class="kingdom-only" title="Pause the kingdom clock (towns act every second)">❚❚ Pause</button>
       <button id="roadsBtn" class="active kingdom-only" title="Toggle road graph between openings">Roads: On</button>
       <button id="clustersBtn" class="kingdom-only" title="Colour each settlement's land (its cluster)">Clusters: Off</button>
       <button id="seamsBtn" title="Toggle chunk stitch seams">Seams: Off</button>
@@ -57,6 +58,10 @@
       <div class="stat kingdom-only">
         <span class="stat-label">Clusters</span>
         <span class="stat-value" id="clustersStat">0</span>
+      </div>
+      <div class="stat kingdom-only" title="Kingdom clock (starts at your first click; towns act every second)">
+        <span class="stat-label">Time</span>
+        <span class="stat-value" id="clockStat">0:00</span>
       </div>
       <div class="stat kingdom-only" title="Settlements in cleared chunks: yours · enemy (undecided ones in uncleared chunks are not counted)">
         <span class="stat-label">Towns</span>
@@ -92,7 +97,7 @@
   <div class="fallen" id="fallen">
     <div class="fallen-card">
       <h2>Your kingdom has fallen</h2>
-      <p>All four heartland chunks were lost to the enemy.</p>
+      <p>All four heartland chunks are in enemy hands.</p>
       <p class="fallen-stats" id="fallenStats"></p>
       <div class="fallen-actions">
         <button id="replayBtn" class="active">Replay this seed</button>
