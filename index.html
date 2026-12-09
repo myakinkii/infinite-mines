@@ -31,7 +31,7 @@
       </select>
 
       <button id="roadsBtn" class="active kingdom-only" title="Toggle road graph between openings">Roads: On</button>
-      <button id="clustersBtn" class="kingdom-only" title="Toggle pocket cluster colouring and centres">Clusters: Off</button>
+      <button id="clustersBtn" class="kingdom-only" title="Colour each settlement's land (its cluster)">Clusters: Off</button>
       <button id="seamsBtn" title="Toggle chunk stitch seams">Seams: Off</button>
       <button id="centerBtn" title="Re-center camera to origin (0,0)">Origin</button>
       <button id="resetBtn" title="Start a fresh infinite world">New World</button>
@@ -58,9 +58,17 @@
         <span class="stat-label">Clusters</span>
         <span class="stat-value" id="clustersStat">0</span>
       </div>
-      <div class="stat kingdom-only" title="Settlements · roads">
-        <span class="stat-label">Realm</span>
-        <span class="stat-value" id="graphStat">0·0</span>
+      <div class="stat kingdom-only" title="Settlements in cleared chunks: yours · enemy (undecided ones in uncleared chunks are not counted)">
+        <span class="stat-label">Towns</span>
+        <span class="stat-value" id="townsStat">0·0</span>
+      </div>
+      <div class="stat kingdom-only" title="Units in your settlements">
+        <span class="stat-label">Army</span>
+        <span class="stat-value" id="armyStat">0</span>
+      </div>
+      <div class="stat kingdom-only" title="The 4 chunks around the origin: grey = not cleared, green = clean, amber = cleared after a hit. All 4 amber = the kingdom falls.">
+        <span class="stat-label">Heartland</span>
+        <span class="stat-value heart" id="heartStat"></span>
       </div>
       <div class="stat">
         <span class="stat-label">Chunks</span>
@@ -81,6 +89,18 @@
     </div>
   </header>
 
+  <div class="fallen" id="fallen">
+    <div class="fallen-card">
+      <h2>Your kingdom has fallen</h2>
+      <p>All four heartland chunks were lost to the enemy.</p>
+      <p class="fallen-stats" id="fallenStats"></p>
+      <div class="fallen-actions">
+        <button id="replayBtn" class="active">Replay this seed</button>
+        <button id="fallenNewBtn">New World</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast">
     <span id="toastText"></span>
   </div>
@@ -89,6 +109,7 @@
     <strong>Drag from closed tile:</strong> Swipe-reveal &nbsp;·&nbsp;
     <strong>Drag from open tile:</strong> Pan board &nbsp;·&nbsp;
     <strong>Scroll:</strong> Zoom
+    <span class="kingdom-only">&nbsp;·&nbsp; <strong>Click amber town:</strong> Attack with all road-linked garrisons &nbsp;·&nbsp; <strong>Your town → your neighbour:</strong> Move</span>
   </footer>
 
   <canvas id="board"></canvas>

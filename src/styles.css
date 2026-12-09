@@ -198,3 +198,48 @@ button.active {
 body[data-mode="classic"] .kingdom-only {
   display: none;
 }
+
+.stat-value .own { color: #3fb950; }
+.stat-value .foe { color: #d29922; }
+
+.stat-value.heart {
+  display: grid;
+  grid-template-columns: repeat(2, 8px);
+  gap: 2px;
+  padding-top: 2px;
+}
+.stat-value.heart i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #484f58; /* not cleared yet */
+}
+.stat-value.heart i.own { background: #3fb950; }
+.stat-value.heart i.foe { background: #d29922; }
+
+.fallen {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(13, 17, 23, 0.6);
+  backdrop-filter: blur(3px);
+  z-index: 30;
+}
+.fallen.show { display: flex; }
+.fallen-card {
+  background: var(--panel);
+  border: 1px solid var(--danger);
+  border-radius: 14px;
+  padding: 22px 26px;
+  text-align: center;
+  max-width: 440px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+}
+.fallen-card h2 { font-size: 20px; color: #ffa198; margin-bottom: 8px; }
+.fallen-card p { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+.fallen-card .fallen-stats { color: var(--text); }
+.fallen-actions { display: flex; gap: 10px; justify-content: center; margin-top: 12px; }
+.hint .kingdom-only { display: inline; }
+body[data-mode="classic"] .hint .kingdom-only { display: none; }
