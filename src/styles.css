@@ -179,7 +179,22 @@ button.active {
   color: #7ee787;
 }
 
+.toast.warn {
+  background: rgba(210, 153, 34, 0.16);
+  border-color: #d29922;
+  color: #e3b341;
+}
+
+.stat-value.claimed {
+  color: #7ee787;
+}
+
 .stat-value.danger {
   color: var(--danger);
 }
 
+
+/* Kingdom-only controls and stats are hidden in classic mode. */
+body[data-mode="classic"] .kingdom-only {
+  display: none;
+}

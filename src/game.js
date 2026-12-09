@@ -4,6 +4,7 @@ const CONFIG = {
   MIN_ZOOM: 0.35,
   MAX_ZOOM: 2.6,
   TRAIL_TTL: 420,
+  POPUP_TTL: 900,
   // Density grows with distance r (in cells) from the origin:
   //   p(r) = start + (DENSITY_MAX - start) * (1 - exp(-r / ramp))
   // At r = ramp the world is ~63% of the way from start to max.
@@ -70,7 +71,9 @@ function formatSeed(seed) {
  * Procedural chunk storage, seam stitching, and BFS flood-fill logic.
  */
 class ChunkWorld {
-  constructor(density = 0.15625, seed = randomSeed(), ramp = CONFIG.DENSITY_RAMPS.normal) {
+  constructor(density = 0.15625, seed = randomSeed(), ramp = CONFIG.DENSITY_RAMPS.normal, mode = "kingdom") {
+    // A world is fully defined by (mode, seed, density, ramp) + the move sequence.
+    this.mode = mode; // "classic" = endless minesweeper, "kingdom" = settlements, roads, resources
     this.density = density; // starting density at the origin
     this.seed = seed;
     this.ramp = ramp; // distance scale of the density rise (cells)
@@ -80,12 +83,16 @@ class ChunkWorld {
     this.hits = 0; // mines stepped on; non-fatal, play continues
     this.solvedChunks = 0; // chunks with every safe cell open; their mines are disabled
     this.disabledMines = 0;
-    this.solvedLog = []; // { cx, cy, mines } per newly solved chunk, drained by the app
+    this.solvedLog = []; // { cx, cy, mines, clean } per newly solved chunk, drained by the app
+    this.claimedMines = 0;
+    this.claimedTotal = 0; // total resources harvested (sum of harvested numbers)
+    this.resources = new Array(9).fill(0); // resources[d] = harvested number cells showing d
     this.revealedLog = []; // newly opened safe cells [x, y, ...], drained each update
     this.openingLog = []; // floods that started from a blank cell: [x, y, adj, ...] per opening
   }
 
-  reset(density = this.density, seed = randomSeed(), ramp = this.ramp) {
+  reset(density = this.density, seed = randomSeed(), ramp = this.ramp, mode = this.mode) {
+    this.mode = mode;
     this.density = density;
     this.seed = seed;
     this.ramp = ramp;
@@ -96,6 +103,9 @@ class ChunkWorld {
     this.solvedChunks = 0;
     this.disabledMines = 0;
     this.solvedLog = [];
+    this.claimedMines = 0;
+    this.claimedTotal = 0;
+    this.resources = new Array(9).fill(0);
     this.revealedLog = [];
     this.openingLog = [];
   }
@@ -178,8 +188,21 @@ class ChunkWorld {
     for (let i = 0; i < total; i++) mineCount += mines[i];
 
     // safeLeft: safe cells still closed. When it hits 0 the chunk is solved
-    // and its remaining mines are disabled.
-    chunk = { cx, cy, mines, revealed, exploded, mineCount, safeLeft: total - mineCount, disabled: false };
+    // and its remaining mines are disabled. A chunk solved with no explosions
+    // in it is "clean": its defused mines can be claimed one by one.
+    chunk = {
+      cx,
+      cy,
+      mines,
+      revealed,
+      exploded,
+      claimed: new Uint8Array(total), // claimed mine, or harvested number cell
+      mineCount,
+      safeLeft: total - mineCount,
+      hits: 0,
+      disabled: false,
+      clean: false
+    };
     this.chunks.set(key, chunk);
     return chunk;
   }
@@ -202,16 +225,20 @@ class ChunkWorld {
     const { cx, cy, idx } = this.toChunkCoords(gx, gy);
     const chunk = this.chunks.get(this.chunkKey(cx, cy));
     if (!chunk) {
-      return { exists: false, mine: false, revealed: false, exploded: false, disabled: false };
+      return { exists: false, mine: false, revealed: false, exploded: false, disabled: false, clean: false, claimed: false };
     }
     const mine = chunk.mines[idx] === 1;
     const exploded = chunk.exploded[idx] === 1;
+    const disabled = chunk.disabled && mine && !exploded; // defused: can no longer be hit
     return {
       exists: true,
       mine,
       revealed: chunk.revealed[idx] === 1,
       exploded,
-      disabled: chunk.disabled && mine && !exploded // defused: can no longer be hit
+      disabled,
+      clean: disabled && chunk.clean, // green; otherwise amber (tainted)
+      claimed: chunk.claimed[idx] === 1,
+      claimable: disabled && chunk.clean && this.mode === "kingdom" && chunk.claimed[idx] === 0
     };
   }
 
@@ -229,11 +256,49 @@ class ChunkWorld {
 
   solveChunk(chunk) {
     chunk.disabled = true;
+    chunk.clean = chunk.hits === 0;
     let live = 0;
     for (let i = 0; i < chunk.mines.length; i++) if (chunk.mines[i] && !chunk.exploded[i]) live++;
     this.solvedChunks++;
     this.disabledMines += live;
-    this.solvedLog.push({ cx: chunk.cx, cy: chunk.cy, mines: live });
+    this.solvedLog.push({ cx: chunk.cx, cy: chunk.cy, mines: live, clean: chunk.clean });
+  }
+
+  /**
+   * Claim a defused mine in a clean chunk (kingdom mode). Greedy harvest: the
+   * mine takes every not-yet-harvested number cell around it, as long as that
+   * cell lies in a clean cleared chunk. Each number cell is harvested once, so
+   * neighbouring mines claimed later get only what is left.
+   * Returns { value, harvested: [x, y, ...] }, or null if not claimable.
+   */
+  claimMine(gx, gy) {
+    if (this.mode !== "kingdom") return null;
+    const { cx, cy, idx } = this.toChunkCoords(gx, gy);
+    const chunk = this.chunks.get(this.chunkKey(cx, cy));
+    if (!chunk || !chunk.clean || !chunk.mines[idx] || chunk.claimed[idx]) return null;
+    chunk.claimed[idx] = 1;
+    this.claimedMines++;
+
+    let value = 0;
+    const harvested = [];
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = gx + dx;
+        const ny = gy + dy;
+        const loc = this.toChunkCoords(nx, ny);
+        const nc = this.chunks.get(this.chunkKey(loc.cx, loc.cy));
+        if (!nc || !nc.clean || nc.mines[loc.idx] || nc.claimed[loc.idx]) continue;
+        const n = this.countAdjacentMines(nx, ny);
+        if (n === 0) continue;
+        nc.claimed[loc.idx] = 1;
+        this.resources[n]++;
+        value += n;
+        harvested.push(nx, ny);
+      }
+    }
+    this.claimedTotal += value;
+    return { value, harvested };
   }
 
   revealCell(gx, gy) {
@@ -252,6 +317,7 @@ class ChunkWorld {
       if (startChunk.disabled) return; // defused mine: harmless
       startChunk.revealed[start.idx] = 1;
       startChunk.exploded[start.idx] = 1;
+      startChunk.hits++;
       this.hits++;
       return;
     }
@@ -294,24 +360,28 @@ class ChunkWorld {
   }
 
   revealLine(x0, y0, x1, y1) {
-    const dx = Math.abs(x1 - x0);
-    const dy = Math.abs(y1 - y0);
-    const sx = x0 < x1 ? 1 : -1;
-    const sy = y0 < y1 ? 1 : -1;
-    let err = dx - dy;
+    walkLine(x0, y0, x1, y1, (x, y) => this.revealCell(x, y));
+  }
+}
 
-    while (true) {
-      this.revealCell(x0, y0);
-      if (x0 === x1 && y0 === y1) break;
-      const e2 = 2 * err;
-      if (e2 > -dy) {
-        err -= dy;
-        x0 += sx;
-      }
-      if (e2 < dx) {
-        err += dx;
-        y0 += sy;
-      }
+/** Bresenham walk over grid cells from (x0, y0) to (x1, y1), inclusive. */
+function walkLine(x0, y0, x1, y1, visit) {
+  const dx = Math.abs(x1 - x0);
+  const dy = Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  let err = dx - dy;
+  for (;;) {
+    visit(x0, y0);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 > -dy) {
+      err -= dy;
+      x0 += sx;
+    }
+    if (e2 < dx) {
+      err += dx;
+      y0 += sy;
     }
   }
 }
@@ -819,6 +889,10 @@ const DENSITY_LUT = Array.from({ length: DENSITY_LUT_SIZE }, (_, i) => {
 });
 
 const OPEN_BASE = "#161b22";
+const DEFUSED = {
+  clean: { fill: "#13261c", hover: "#1b3a27", border: "rgba(63, 185, 80, 0.35)", ink: "#3fb950", core: "rgba(63, 185, 80, 0.6)" },
+  tainted: { fill: "#2a2110", border: "rgba(210, 153, 34, 0.35)", ink: "#d29922", core: "rgba(210, 153, 34, 0.6)" }
+};
 const POCKET_FILLS = CONFIG.POCKET_COLORS.map((c) => mixHex(OPEN_BASE, c, CONFIG.POCKET_TINT_ALPHA));
 
 class BoardRenderer {
@@ -840,6 +914,7 @@ class BoardRenderer {
 
     this.hoverCell = null;
     this.trail = [];
+    this.popups = []; // floating "+N" texts: { gx, gy, text, t }
   }
 
   resize() {
@@ -857,6 +932,32 @@ class BoardRenderer {
       gx: Math.floor((sx - this.width / 2) / tilePx + this.camX),
       gy: Math.floor((sy - this.height / 2) / tilePx + this.camY)
     };
+  }
+
+  addPopup(gx, gy, text) {
+    this.popups.push({ gx, gy, text, t: performance.now() });
+  }
+
+  renderPopups(now, tilePx) {
+    const { ctx, popups, camX, camY, width, height } = this;
+    while (popups.length > 0 && now - popups[0].t > CONFIG.POPUP_TTL) popups.shift();
+    if (popups.length === 0) return;
+    ctx.save();
+    ctx.font = `800 ${Math.max(12, Math.floor(tilePx * 0.5))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const p of popups) {
+      const life = (now - p.t) / CONFIG.POPUP_TTL;
+      const x = (p.gx + 0.5 - camX) * tilePx + width / 2;
+      const y = (p.gy + 0.5 - camY) * tilePx + height / 2 - life * tilePx * 1.2;
+      ctx.globalAlpha = 1 - life * life;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(13, 17, 23, 0.9)";
+      ctx.strokeText(p.text, x, y);
+      ctx.fillStyle = p.text === "+0" ? "#8b949e" : "#7ee787";
+      ctx.fillText(p.text, x, y);
+    }
+    ctx.restore();
   }
 
   addTrailPoint(x, y) {
@@ -900,7 +1001,7 @@ class BoardRenderer {
           let fill = OPEN_BASE;
           if (state.exploded) {
             fill = "#da3633";
-          } else if (this.showClusters) {
+          } else if (this.showClusters && world.mode === "kingdom") {
             const cluster = this.pockets.clusters.get(this.pockets.idAt(gx, gy));
             if (cluster && cluster.color >= 0) fill = POCKET_FILLS[cluster.color];
           }
@@ -911,19 +1012,28 @@ class BoardRenderer {
 
           if (state.mine) {
             glyphs.push(0, sx + tilePx / 2, sy + tilePx / 2);
-          } else {
+          } else if (!state.claimed) {
+            // Harvested numbers are gone: the cell reads as plain ground.
             const adj = world.countAdjacentMines(gx, gy);
             if (adj > 0) glyphs.push(adj, sx + tilePx / 2, sy + tilePx / 2);
           }
-        } else if (state.disabled) {
-          ctx.fillStyle = "#13261c";
+        } else if (state.disabled && state.claimed) {
+          // Claimed mine: plain ground, no mark.
+          ctx.fillStyle = OPEN_BASE;
           ctx.beginPath();
           ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.12));
           ctx.fill();
-          ctx.strokeStyle = "rgba(63, 185, 80, 0.35)";
+        } else if (state.disabled) {
+          // Green = clean, amber = tainted.
+          const look = state.clean ? DEFUSED.clean : DEFUSED.tainted;
+          ctx.fillStyle = isHovered && state.claimable ? look.hover : look.fill;
+          ctx.beginPath();
+          ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.12));
+          ctx.fill();
+          ctx.strokeStyle = look.border;
           ctx.lineWidth = 1;
           ctx.stroke();
-          glyphs.push(-1, sx + tilePx / 2, sy + tilePx / 2);
+          glyphs.push(state.clean ? -1 : -2, sx + tilePx / 2, sy + tilePx / 2);
         } else {
           const t = Math.min(1, Math.max(0, (world.densityAt(gx, gy) - dStart) / dSpan));
           const tint = DENSITY_LUT[Math.round(t * (DENSITY_LUT_SIZE - 1))];
@@ -958,18 +1068,20 @@ class BoardRenderer {
       }
     }
 
-    if (this.showRoads) this.renderRoads(minGx, maxGx, minGy, maxGy, tilePx);
+    const kingdom = world.mode === "kingdom";
+    if (kingdom && this.showRoads) this.renderRoads(minGx, maxGx, minGy, maxGy, tilePx);
 
     for (let i = 0; i < glyphs.length; i += 3) {
       const kind = glyphs[i];
-      if (kind === -1) {
-        // Defused mine: hollow green ring with a small core.
-        ctx.strokeStyle = "#3fb950";
+      if (kind === -1 || kind === -2) {
+        // Defused mine: hollow ring with a small core (green clean, amber tainted).
+        const look = kind === -1 ? DEFUSED.clean : DEFUSED.tainted;
+        ctx.strokeStyle = look.ink;
         ctx.lineWidth = Math.max(1, tilePx * 0.07);
         ctx.beginPath();
         ctx.arc(glyphs[i + 1], glyphs[i + 2], tilePx * 0.2, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = "rgba(63, 185, 80, 0.6)";
+        ctx.fillStyle = look.core;
         ctx.beginPath();
         ctx.arc(glyphs[i + 1], glyphs[i + 2], tilePx * 0.07, 0, Math.PI * 2);
         ctx.fill();
@@ -984,8 +1096,9 @@ class BoardRenderer {
       }
     }
 
-    if (this.showClusters) this.renderCenters(minGx, maxGx, minGy, maxGy, tilePx);
-    if (this.showRoads) this.renderVertices(minGx, maxGx, minGy, maxGy, tilePx);
+    if (kingdom && this.showClusters) this.renderCenters(minGx, maxGx, minGy, maxGy, tilePx);
+    if (kingdom && this.showRoads) this.renderVertices(minGx, maxGx, minGy, maxGy, tilePx);
+    this.renderPopups(now, tilePx);
     this.renderTrail(now);
   }
 
@@ -1139,7 +1252,15 @@ class InputController {
     this.lastScreenY = e.clientY;
     const cell = this.renderer.screenToWorld(e.clientX, e.clientY);
     const state = this.world.getCellState(cell.gx, cell.gy);
-    if (e.button === 1 || e.button === 2 || this.spacePressed || state.revealed || state.disabled) {
+    const panButton = e.button === 1 || e.button === 2 || this.spacePressed;
+    if (!panButton && state.claimable) {
+      // Claim gesture: tap a claimable mine, or swipe to claim every one you cross.
+      this.gestureMode = "claim";
+      this.lastSwipeCell = cell;
+      this.renderer.addTrailPoint(e.clientX, e.clientY);
+      this.claim(cell.gx, cell.gy);
+      this.onStateChange();
+    } else if (panButton || state.revealed || state.disabled) {
       this.gestureMode = "pan";
       this.canvas.style.cursor = "grabbing";
     } else {
@@ -1158,6 +1279,13 @@ class InputController {
       const tilePx = CONFIG.BASE_TILE * this.renderer.zoom;
       this.renderer.camX -= (e.clientX - this.lastScreenX) / tilePx;
       this.renderer.camY -= (e.clientY - this.lastScreenY) / tilePx;
+    } else if (this.gestureMode === "claim") {
+      this.renderer.addTrailPoint(e.clientX, e.clientY);
+      if (this.lastSwipeCell && (cell.gx !== this.lastSwipeCell.gx || cell.gy !== this.lastSwipeCell.gy)) {
+        walkLine(this.lastSwipeCell.gx, this.lastSwipeCell.gy, cell.gx, cell.gy, (x, y) => this.claim(x, y));
+        this.lastSwipeCell = cell;
+        this.onStateChange();
+      }
     } else if (this.gestureMode === "swipe") {
       this.renderer.addTrailPoint(e.clientX, e.clientY);
       if (this.lastSwipeCell && (cell.gx !== this.lastSwipeCell.gx || cell.gy !== this.lastSwipeCell.gy)) {
@@ -1168,6 +1296,10 @@ class InputController {
     }
     this.lastScreenX = e.clientX;
     this.lastScreenY = e.clientY;
+  }
+  claim(gx, gy) {
+    const result = this.world.claimMine(gx, gy);
+    if (result) this.renderer.addPopup(gx, gy, `+${result.value}`);
   }
   endGesture(e) {
     if (e.pointerId !== this.activePointerId) return;
@@ -1197,9 +1329,12 @@ class GameApp {
   constructor() {
     this.canvas = document.getElementById("board");
     this.ui = {
+      modeSelect: document.getElementById("modeSelect"),
       densitySelect: document.getElementById("densitySelect"),
       rampSelect: document.getElementById("rampSelect"),
       solvedStat: document.getElementById("solvedStat"),
+      resourcesStat: document.getElementById("resourcesStat"),
+      resourcesBox: document.getElementById("resourcesBox"),
       toastText: document.getElementById("toastText"),
       seamsBtn: document.getElementById("seamsBtn"),
       centerBtn: document.getElementById("centerBtn"),
@@ -1219,7 +1354,13 @@ class GameApp {
     this.lastDensityText = "";
     this.lastHits = 0;
     this.toastTimer = null;
-    this.world = new ChunkWorld(parseFloat(this.ui.densitySelect.value), randomSeed(), this.selectedRamp());
+    this.world = new ChunkWorld(
+      parseFloat(this.ui.densitySelect.value),
+      randomSeed(),
+      this.selectedRamp(),
+      this.ui.modeSelect.value
+    );
+    document.body.dataset.mode = this.world.mode;
     this.pockets = new PocketMap(this.world);
     this.roads = new RoadGraph(this.world);
     this.lastPocketUpdate = 0;
@@ -1235,6 +1376,7 @@ class GameApp {
       this.resetGame(parseFloat(this.ui.densitySelect.value));
     });
     this.ui.rampSelect.addEventListener("change", () => this.resetGame());
+    this.ui.modeSelect.addEventListener("change", () => this.resetGame());
     this.ui.seamsBtn.addEventListener("click", () => {
       this.renderer.showSeams = !this.renderer.showSeams;
       this.ui.seamsBtn.textContent = `Seams: ${this.renderer.showSeams ? "On" : "Off"}`;
@@ -1260,10 +1402,12 @@ class GameApp {
     return CONFIG.DENSITY_RAMPS[this.ui.rampSelect.value] ?? CONFIG.DENSITY_RAMPS.normal;
   }
   resetGame(density = this.world.density) {
-    this.world.reset(density, randomSeed(), this.selectedRamp());
+    this.world.reset(density, randomSeed(), this.selectedRamp(), this.ui.modeSelect.value);
+    document.body.dataset.mode = this.world.mode;
     this.pockets.reset();
     this.roads.reset();
     this.renderer.trail.length = 0;
+    this.renderer.popups.length = 0;
     this.lastHits = 0;
     clearTimeout(this.toastTimer);
     this.ui.toast.classList.remove("show");
@@ -1279,19 +1423,42 @@ class GameApp {
     this.ui.hitsStat.textContent = this.world.hits;
     this.ui.hitsStat.classList.toggle("danger", this.world.hits > 0);
     this.ui.solvedStat.textContent = this.world.solvedChunks;
+    this.ui.resourcesStat.textContent = this.world.claimedTotal;
+    const parts = [];
+    for (let d = 1; d <= 8; d++) if (this.world.resources[d]) parts.push(`${d}s ×${this.world.resources[d]}`);
+    this.ui.resourcesBox.title = `Resources harvested from numbers${parts.length ? ": " + parts.join(", ") : ""}`;
     if (this.world.hits > this.lastHits) this.flashToast("💥 Mine hit — keep going!", "danger");
     this.lastHits = this.world.hits;
     const solved = this.world.drainSolved();
     if (solved.length > 0) {
+      const clean = solved.filter((c) => c.clean);
       const mines = solved.reduce((n, c) => n + c.mines, 0);
-      const what = solved.length === 1 ? "Chunk cleared" : `${solved.length} chunks cleared`;
-      this.flashToast(`🛡️ ${what} — ${mines} mine${mines === 1 ? "" : "s"} disabled`, "success", 2200);
+      const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+      const cleanMines = clean.reduce((n, c) => n + c.mines, 0);
+      const kingdom = this.world.mode === "kingdom";
+      if (clean.length === solved.length) {
+        const what = solved.length === 1 ? "Chunk cleared clean" : `${solved.length} chunks cleared clean`;
+        const tail = kingdom ? `${plural(mines, "mine")} ready to claim` : `${plural(mines, "mine")} disabled`;
+        this.flashToast(`🛡️ ${what} — ${tail}`, "success", 2400);
+      } else if (clean.length === 0) {
+        const what = solved.length === 1 ? "Chunk cleared" : `${solved.length} chunks cleared`;
+        const tail = kingdom ? "disabled, not claimable" : "disabled";
+        this.flashToast(`⚠️ ${what} after a hit — ${plural(mines, "mine")} ${tail}`, "warn", 2400);
+      } else {
+        this.flashToast(
+          kingdom
+            ? `🛡️ ${solved.length} chunks cleared — ${plural(cleanMines, "mine")} to claim, ${mines - cleanMines} tainted`
+            : `🛡️ ${solved.length} chunks cleared — ${clean.length} clean, ${solved.length - clean.length} after a hit`,
+          "success",
+          2400
+        );
+      }
     }
   }
   flashToast(text, kind, ms = 1400) {
     const { toast, toastText } = this.ui;
     toastText.textContent = text;
-    toast.classList.remove("show", "danger", "success");
+    toast.classList.remove("show", "danger", "success", "warn");
     void toast.offsetWidth; // restart the CSS animation on rapid consecutive toasts
     toast.classList.add("show", kind);
     clearTimeout(this.toastTimer);
@@ -1312,9 +1479,12 @@ class GameApp {
       this.lastPocketUpdate = now;
       const log = this.world.drainRevealed();
       const openings = this.world.drainOpenings();
-      const changedPockets = this.pockets.update(log);
-      const changedRoads = this.roads.update(log, openings);
-      if (changedPockets || changedRoads) this.syncHUD();
+      // Classic mode has no settlements/roads/clusters; the logs are just discarded.
+      if (this.world.mode === "kingdom") {
+        const changedPockets = this.pockets.update(log);
+        const changedRoads = this.roads.update(log, openings);
+        if (changedPockets || changedRoads) this.syncHUD();
+      }
     }
     this.syncDensity();
     this.renderer.render(now);

@@ -14,6 +14,11 @@
         <span class="badge">NO-FLAG</span>
       </div>
 
+      <select id="modeSelect" title="Classic: endless minesweeper. Kingdom: settle, build roads, harvest resources.">
+        <option value="classic">Classic</option>
+        <option value="kingdom" selected>Kingdom</option>
+      </select>
+
       <select id="densitySelect" title="Starting mine density at the origin (grows with distance)">
         <option value="0.15625">Intermediate (start 15.6%)</option>
         <option value="0.20625">Expert (start 20.6%)</option>
@@ -25,8 +30,8 @@
         <option value="steep">Ramp: Steep</option>
       </select>
 
-      <button id="roadsBtn" class="active" title="Toggle road graph between openings">Roads: On</button>
-      <button id="clustersBtn" title="Toggle pocket cluster colouring and centres">Clusters: Off</button>
+      <button id="roadsBtn" class="active kingdom-only" title="Toggle road graph between openings">Roads: On</button>
+      <button id="clustersBtn" class="kingdom-only" title="Toggle pocket cluster colouring and centres">Clusters: Off</button>
       <button id="seamsBtn" title="Toggle chunk stitch seams">Seams: Off</button>
       <button id="centerBtn" title="Re-center camera to origin (0,0)">Origin</button>
       <button id="resetBtn" title="Start a fresh infinite world">New World</button>
@@ -45,12 +50,16 @@
         <span class="stat-label">Solved</span>
         <span class="stat-value" id="solvedStat">0</span>
       </div>
-      <div class="stat">
+      <div class="stat kingdom-only" id="resourcesBox" title="Resources harvested from numbers">
+        <span class="stat-label">Resources</span>
+        <span class="stat-value claimed" id="resourcesStat">0</span>
+      </div>
+      <div class="stat kingdom-only">
         <span class="stat-label">Clusters</span>
         <span class="stat-value" id="clustersStat">0</span>
       </div>
-      <div class="stat" title="Road graph: vertices · edges">
-        <span class="stat-label">Graph</span>
+      <div class="stat kingdom-only" title="Settlements · roads">
+        <span class="stat-label">Realm</span>
         <span class="stat-value" id="graphStat">0·0</span>
       </div>
       <div class="stat">
