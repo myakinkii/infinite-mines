@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Infinite Stitched Minesweeper — Non-Flagging</title>
+  <link rel="stylesheet" href="src/styles.css" />
+</head>
+<body>
+  <header class="hud">
+    <div class="bar">
+      <div class="title">
+        <span>INFINITE SWEEPER</span>
+        <span class="badge">NO-FLAG</span>
+      </div>
+
+      <select id="densitySelect" title="Mine Density Preset">
+        <option value="0.15625">Intermediate (40/256 · 15.6%)</option>
+        <option value="0.20625">Expert (99/480 · 20.6%)</option>
+      </select>
+
+      <button id="seamsBtn" title="Toggle chunk stitch seams">Seams: Off</button>
+      <button id="centerBtn" title="Re-center camera to origin (0,0)">Origin</button>
+      <button id="resetBtn" title="Start a fresh infinite world">New World</button>
+    </div>
+
+    <div class="bar">
+      <div class="stat">
+        <span class="stat-label">Cleared</span>
+        <span class="stat-value" id="clearedStat">0</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Chunks</span>
+        <span class="stat-value" id="chunksStat">0</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Zoom</span>
+        <span class="stat-value" id="zoomStat">100%</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="toast" id="gameOverToast">
+    <span>💥 Hit a mine!</span>
+    <button id="toastResetBtn">New World</button>
+  </div>
+
+  <footer class="hint">
+    <strong>Drag from closed tile:</strong> Swipe-reveal &nbsp;·&nbsp;
+    <strong>Drag from open tile:</strong> Pan board &nbsp;·&nbsp;
+    <strong>Scroll:</strong> Zoom
+  </footer>
+
+  <canvas id="board"></canvas>
+
+  <script type="module" src="src/game.js"></script>
+</body>
+</html>
+
