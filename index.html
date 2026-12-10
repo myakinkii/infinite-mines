@@ -19,6 +19,11 @@
         <option value="kingdom" selected>Kingdom</option>
       </select>
 
+      <select id="rulesSelect" class="kingdom-only" title="Live: towns are yours at once, hits raid the nearest town. Chunks: towns are decided when their chunk is cleared.">
+        <option value="live" selected>Rules: Live</option>
+        <option value="chunks">Rules: Chunks</option>
+      </select>
+
       <select id="densitySelect" title="Starting mine density at the origin (grows with distance)">
         <option value="0.15625">Intermediate (start 15.6%)</option>
         <option value="0.20625">Expert (start 20.6%)</option>
@@ -30,7 +35,7 @@
         <option value="steep">Ramp: Steep</option>
       </select>
 
-      <button id="pauseBtn" class="kingdom-only" title="Pause the kingdom clock (towns act every second)">❚❚ Pause</button>
+      <button id="pauseBtn" class="kingdom-only" title="Pause the kingdom clock (towns act every 3 seconds)">❚❚ Pause</button>
       <button id="roadsBtn" class="active kingdom-only" title="Toggle road graph between openings">Roads: On</button>
       <button id="clustersBtn" class="kingdom-only" title="Colour each settlement's land (its cluster)">Clusters: Off</button>
       <button id="seamsBtn" title="Toggle chunk stitch seams">Seams: Off</button>
@@ -59,7 +64,7 @@
         <span class="stat-label">Clusters</span>
         <span class="stat-value" id="clustersStat">0</span>
       </div>
-      <div class="stat kingdom-only" title="Kingdom clock (starts at your first click; towns act every second)">
+      <div class="stat kingdom-only" title="Kingdom clock (starts at your first click; towns act every 3 seconds)">
         <span class="stat-label">Time</span>
         <span class="stat-value" id="clockStat">0:00</span>
       </div>

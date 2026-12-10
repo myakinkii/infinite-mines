@@ -13,33 +13,41 @@ const CONFIG = {
   // Closed-tile tint ramp: start density -> DENSITY_MAX.
   DENSITY_TINT: ["#21262d", "#2c2650", "#4a1f35"],
   DENSITY_TINT_GAMMA: 0.6, // < 1 makes the early (near-origin) rise visible
-  // Pockets: connected open areas, split into ~CLUSTER_TARGET-cell clusters.
-  CLUSTER_TARGET: 40,
+  // Pockets: connected open areas, split into towns' zones of influence (see TOWN_MIN_BLANKS).
   LLOYD_ITERS: 6,
   POCKET_UPDATE_MS: 80,
   POCKET_COLORS: ["#58a6ff", "#3fb950", "#bc8cff", "#ffa657", "#39c5cf", "#f778ba"],
   POCKET_TINT_ALPHA: 0.2, // pocket colour blended over the open-tile base
-  // Every cluster of a pocket with at least this many cells is a settlement,
-  // sitting on the blank cell nearest the cluster's centre of mass.
-  SETTLEMENT_MIN_POCKET: 6,
+  // Towns sit on blank (0) cells: buildable land. A pocket founds a town once it has
+  // at least TOWN_MIN_BLANKS blank cells. Each town's zone of influence (its cluster) is
+  // every open cell closer to it than to any other town. A zone larger than ZONE_MAX
+  // cells founds a new town in its far part, if that part has TOWN_MIN_BLANKS blanks.
+  TOWN_MIN_BLANKS: 4,
+  ZONE_MAX: 60,
+  // Garrison = 1 unit per BLANKS_PER_UNIT blank cells in the zone (min 1), granted as
+  // the zone grows, to whoever owns the town.
+  BLANKS_PER_UNIT: 2,
   ROAD_COLOR: "#e3b341",
-  // Settlements: garrison = 1 unit per CELLS_PER_UNIT cells of its cluster (min 1),
-  // granted as the cluster grows, to whoever owns the settlement.
-  CELLS_PER_UNIT: 5,
   // Each harvested number >= REINFORCE_MIN_DIGIT gives 1 unit to the green town
   // whose cluster holds the number cell (1s give none). Same rule for hits: each
   // number >= REINFORCE_MIN_DIGIT around a hit mine gives the enemy 1 unit.
   REINFORCE_MIN_DIGIT: 2,
   // Kingdom clock: every TICK_MS each green/amber town takes one action
   // (attack > collect > move), starting at the first click.
-  TICK_MS: 1000,
-  // Upkeep: every UPKEEP_EVERY_TICKS ticks, towns of these sides lose 1 unit (never below 1),
-  // but only while at least one amber town exists (peace costs nothing).
-  UPKEEP_EVERY_TICKS: 10,
+  TICK_MS: 3000,
+  // Upkeep ("idle decay"): every UPKEEP_EVERY_SEC seconds, towns of UPKEEP_SIDES lose
+  // 1 unit (never below 1). Standing still bleeds the army; collecting refills it.
+  UPKEEP_EVERY_SEC: 15,
   UPKEEP_SIDES: ["player"],
-  // Festering: every FESTER_EVERY_TICKS ticks, grey towns in a chunk that was hit but
+  // Festering: every FESTER_EVERY_SEC seconds, grey towns in a chunk that was hit but
   // is not cleared yet gain 1 unit. Waiting to "activate" a hit chunk feeds the enemy.
-  FESTER_EVERY_TICKS: 10,
+  FESTER_EVERY_SEC: 15,
+  // Live rules: every crater is a lair that raids the nearest town again every
+  // LAIR_WAVE_EVERY_SEC seconds until its chunk is cleared. Wave k is
+  // (first raid + k * LAIR_GROWTH), so even a crater with no 2+ numbers around it
+  // (first raid 0) grows into a threat: there are no safe hits.
+  LAIR_WAVE_EVERY_SEC: 15,
+  LAIR_GROWTH: 1,
   // The four chunks around the origin. All cleared tainted (amber) at once = the kingdom falls.
   HEARTLAND: [[-1, -1], [0, -1], [-1, 0], [0, 0]],
   OWNER_COLORS: { player: "#2ea043", enemy: "#d29922", neutral: "#8b949e" },
@@ -90,9 +98,13 @@ function formatSeed(seed) {
  * Procedural chunk storage, seam stitching, and BFS flood-fill logic.
  */
 class ChunkWorld {
-  constructor(density = 0.15625, seed = randomSeed(), ramp = CONFIG.DENSITY_RAMPS.normal, mode = "kingdom") {
-    // A world is fully defined by (mode, seed, density, ramp) + the move sequence.
+  constructor(density = 0.15625, seed = randomSeed(), ramp = CONFIG.DENSITY_RAMPS.normal, mode = "kingdom", rules = "live") {
+    // A world is fully defined by (mode, rules, seed, density, ramp) + the move sequence.
     this.mode = mode; // "classic" = endless minesweeper, "kingdom" = settlements, roads, resources
+    // Kingdom rules: "live" = towns are yours when founded, hits raid the nearest town,
+    // mines are claimable once all their safe neighbours are open;
+    // "chunks" = towns are decided (green/amber) when their chunk is cleared.
+    this.rules = rules;
     this.density = density; // starting density at the origin
     this.seed = seed;
     this.ramp = ramp; // distance scale of the density rise (cells)
@@ -108,13 +120,15 @@ class ChunkWorld {
     this.enemyHarvest = 0; // numbers harvested by enemy towns
     this.resources = new Array(9).fill(0); // resources[d] = harvested number cells showing d
     this.revealedLog = []; // newly opened safe cells [x, y, ...], drained each update
+    this.hitLog = []; // { gx, gy, bonus } per mine hit, drained by the app (live raids)
     // (gx, gy) -> owner of the settlement whose land holds this open cell, or null.
     // Installed by the app from the Realm; lets conquered land be claimed before the whole chunk is.
     this.landOwner = null;
   }
 
-  reset(density = this.density, seed = randomSeed(), ramp = this.ramp, mode = this.mode) {
+  reset(density = this.density, seed = randomSeed(), ramp = this.ramp, mode = this.mode, rules = this.rules) {
     this.mode = mode;
+    this.rules = rules;
     this.density = density;
     this.seed = seed;
     this.ramp = ramp;
@@ -130,6 +144,31 @@ class ChunkWorld {
     this.enemyHarvest = 0;
     this.resources = new Array(9).fill(0);
     this.revealedLog = [];
+    this.hitLog = [];
+  }
+
+  /** Live rules: craters in chunks that are not cleared yet keep raiding. */
+  activeLairs() {
+    const out = [];
+    if (this.rules !== "live" || this.mode !== "kingdom") return out;
+    for (const chunk of this.chunks.values()) {
+      if (chunk.disabled) continue;
+      for (const c of chunk.craters) out.push(c);
+    }
+    return out;
+  }
+
+  isActiveLair(gx, gy) {
+    if (this.rules !== "live" || this.mode !== "kingdom") return false;
+    const { cx, cy } = this.toChunkCoords(gx, gy);
+    const chunk = this.chunks.get(this.chunkKey(cx, cy));
+    return !!chunk && !chunk.disabled && chunk.craters.some((c) => c.gx === gx && c.gy === gy);
+  }
+
+  drainHits() {
+    const log = this.hitLog;
+    this.hitLog = [];
+    return log;
   }
 
   isTainted(cx, cy) {
@@ -267,19 +306,47 @@ class ChunkWorld {
     }
     const mine = chunk.mines[idx] === 1;
     const exploded = chunk.exploded[idx] === 1;
+    const claimed = chunk.claimed[idx] === 1;
     const disabled = chunk.disabled && mine && !exploded; // defused: can no longer be hit
-    // Green if the chunk is clean, or (kingdom) the mine borders land held by one of your towns.
-    const clean = disabled && (!chunk.tainted || this.bordersOwnLand(gx, gy));
+    // Live rules: a hidden mine whose safe neighbours are all open is "known";
+    // it shows as green (your land) or amber (enemy land) and can be claimed.
+    let known = null;
+    if (this.rules === "live" && this.mode === "kingdom" && mine && !exploded && !claimed && this.enclosed(gx, gy)) {
+      known = this.bordersOwnLand(gx, gy, "player") ? "player" : this.bordersOwnLand(gx, gy, "enemy") ? "enemy" : null;
+    }
+    // Chunk rules: green if the chunk is clean, or the mine borders land held by one of your towns.
+    const clean =
+      this.rules === "live" ? known === "player" : disabled && (!chunk.tainted || this.bordersOwnLand(gx, gy));
     return {
       exists: true,
       mine,
       revealed: chunk.revealed[idx] === 1,
       exploded,
       disabled,
+      known, // live rules only: null | "player" | "enemy"
       clean, // otherwise amber (tainted)
-      claimed: chunk.claimed[idx] === 1,
-      claimable: clean && this.mode === "kingdom" && chunk.claimed[idx] === 0
+      claimed,
+      claimable: clean && this.mode === "kingdom" && !claimed
     };
+  }
+
+  /** Every non-mine neighbour of (gx, gy) is open (so a mine there is certain). */
+  enclosed(gx, gy) {
+    const size = CONFIG.CHUNK_SIZE;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const x = gx + dx;
+        const y = gy + dy;
+        const cx = Math.floor(x / size);
+        const cy = Math.floor(y / size);
+        const chunk = this.chunks.get(`${cx},${cy}`);
+        if (!chunk) return false;
+        const i = (y - cy * size) * size + (x - cx * size);
+        if (!chunk.mines[i] && !chunk.revealed[i]) return false;
+      }
+    }
+    return true;
   }
 
   isOwnLand(gx, gy, side = "player") {
@@ -312,7 +379,12 @@ class ChunkWorld {
     if (this.mode !== "kingdom") return false;
     const { cx, cy, idx } = this.toChunkCoords(gx, gy);
     const chunk = this.chunks.get(this.chunkKey(cx, cy));
-    if (!chunk || !chunk.disabled || !chunk.mines[idx] || chunk.exploded[idx] || chunk.claimed[idx]) return false;
+    if (!chunk || !chunk.mines[idx] || chunk.exploded[idx] || chunk.claimed[idx]) return false;
+    if (this.rules === "live") {
+      // Any mine whose safe neighbours are all open, bordering this side's land.
+      return this.enclosed(gx, gy) && this.bordersOwnLand(gx, gy, side);
+    }
+    if (!chunk.disabled) return false;
     if (side === "player") return !chunk.tainted || this.bordersOwnLand(gx, gy, "player");
     return this.bordersOwnLand(gx, gy, "enemy");
   }
@@ -367,9 +439,15 @@ class ChunkWorld {
         const ny = gy + dy;
         const loc = this.toChunkCoords(nx, ny);
         const nc = this.chunks.get(this.chunkKey(loc.cx, loc.cy));
-        if (!nc || !nc.disabled || nc.mines[loc.idx] || nc.claimed[loc.idx]) continue;
-        // Player: clean land or own land. Enemy: only its own land.
-        if (side === "player" ? nc.tainted && !this.isOwnLand(nx, ny) : !this.isOwnLand(nx, ny, "enemy")) continue;
+        if (!nc || nc.mines[loc.idx] || nc.claimed[loc.idx]) continue;
+        if (this.rules === "live") {
+          // Live: open numbers on this side's land.
+          if (!nc.revealed[loc.idx] || !this.isOwnLand(nx, ny, side)) continue;
+        } else {
+          if (!nc.disabled) continue;
+          // Player: clean land or own land. Enemy: only its own land.
+          if (side === "player" ? nc.tainted && !this.isOwnLand(nx, ny) : !this.isOwnLand(nx, ny, "enemy")) continue;
+        }
         const n = this.countAdjacentMines(nx, ny);
         if (n === 0) continue;
         nc.claimed[loc.idx] = 1;
@@ -396,7 +474,7 @@ class ChunkWorld {
     if (startChunk.revealed[start.idx]) return;
 
     if (startChunk.mines[start.idx]) {
-      if (startChunk.disabled) return; // defused mine: harmless
+      if (startChunk.disabled || startChunk.claimed[start.idx]) return; // defused or claimed: harmless
       startChunk.revealed[start.idx] = 1;
       startChunk.exploded[start.idx] = 1;
       startChunk.hits++;
@@ -409,7 +487,9 @@ class ChunkWorld {
               this.countAdjacentMines(gx + dx, gy + dy) >= CONFIG.REINFORCE_MIN_DIGIT) bonus++;
         }
       }
-      startChunk.craters.push({ gx, gy, bonus, applied: false });
+      // bonus: size of the first raid; waves: lair waves sent so far (live rules).
+      startChunk.craters.push({ gx, gy, bonus, waves: 0, applied: this.rules === "live" });
+      this.hitLog.push({ gx, gy, bonus });
       this.hits++;
       return;
     }
@@ -614,18 +694,20 @@ function relaxFrom(comp, field, src, slot) {
  * The realm: pockets, clusters, settlements and roads in one structure.
  *
  * Pockets are 8-connected components of open cells. Each pocket is split into
- * compact clusters by a geodesic centroidal Voronoi partition (Lloyd iterations
- * where distance is the octile walking distance inside the pocket). Every
- * cluster of a pocket with >= SETTLEMENT_MIN_POCKET cells is a settlement,
- * seated on the blank cell nearest the cluster's centre of mass. Its garrison
- * grows with the cluster. Clusters whose regions touch are joined by roads
- * along the shortest open path through their contact (geodesic Delaunay).
+ * zones of influence: geodesic Voronoi regions (octile walking distance inside
+ * the pocket) around its towns. A pocket founds its first town once it has
+ * TOWN_MIN_BLANKS blank cells, on the blank cell nearest its centre of mass;
+ * a zone that grows past ZONE_MAX cells founds a new town in its far part if
+ * that part has enough blanks. New towns are centred with Lloyd iterations
+ * around the fixed ones. Garrisons grow with the blank cells of the zone.
+ * Zones whose regions touch are joined by roads along the shortest open path
+ * through their contact (geodesic Delaunay).
  *
  * Updates are incremental: only pockets touched by new reveals are
- * re-partitioned, warm-started from the previous settlements. Settlements whose
- * owner is decided (green/amber) are pinned: they never move or disappear.
- * An undecided settlement dropped by re-balancing hands its units to whichever
- * settlement takes over its seat.
+ * re-partitioned. Towns are permanent from the moment they are founded: they
+ * never move or disappear, wherever the fog reveals more land. A pocket that
+ * outgrows its towns founds new ones (seated with Lloyd among the fixed ones);
+ * merging pockets keep all their towns.
  */
 class Realm {
   constructor(world) {
@@ -635,7 +717,7 @@ class Realm {
 
   reset() {
     this.cellIds = new Map(); // chunkKey -> Int32Array of cluster ids (0 = none)
-    // id -> { id, size, mx, my (centre of mass), gx, gy (seat), cx, cy (seat chunk), color, xs, ys,
+    // id -> { id, size, blanks, mx, my (centre of mass), gx, gy (seat), cx, cy (seat chunk), color, xs, ys,
     //         owner: null (not a settlement) | "neutral" | "player" | "enemy", units, granted }
     this.clusters = new Map();
     this.edges = new Map(); // "a:b" (a < b) -> { a, b, xs, ys, length, minX, maxX, minY, maxY }
@@ -700,7 +782,7 @@ class Realm {
 
   // Cluster growth grants units to the current owner (never takes them back).
   grow(c) {
-    const target = Math.max(1, Math.floor(c.size / CONFIG.CELLS_PER_UNIT));
+    const target = Math.max(1, Math.floor(c.blanks / CONFIG.BLANKS_PER_UNIT));
     if (target > c.granted) {
       c.units += target - c.granted;
       c.granted = target;
@@ -754,6 +836,37 @@ class Realm {
       out.push({ id: town.id, units: crater.bonus });
     }
     return out;
+  }
+
+  /**
+   * Live rules: a mine hit at (gx, gy) sends a raid of `bonus` enemy units at the
+   * nearest town. An enemy town just absorbs it; otherwise bigger number wins and
+   * a captured town turns amber with the raiders left. Returns an event or null.
+   */
+  raid(gx, gy, bonus) {
+    let town = null;
+    let bestD = Infinity;
+    for (const c of this.settlements()) {
+      const d = (c.gx - gx) ** 2 + (c.gy - gy) ** 2;
+      if (d < bestD || (d === bestD && c.id < town.id)) {
+        bestD = d;
+        town = c;
+      }
+    }
+    if (!town || bonus <= 0) return null;
+    if (town.owner === "enemy") {
+      town.units += bonus;
+      return { kind: "raid", town: town.id, force: bonus, joined: true };
+    }
+    const defenders = town.units;
+    const captured = bonus > defenders;
+    if (captured) {
+      town.owner = "enemy";
+      town.units = bonus - defenders;
+    } else {
+      town.units = defenders - bonus;
+    }
+    return { kind: "raid", town: town.id, force: bonus, defenders, captured };
   }
 
   /** Move all but one unit from own settlement `fromId` to own road neighbour `toId`. */
@@ -967,8 +1080,14 @@ class Realm {
       events.push({ kind: "move", side: c.owner, from: c.id, to: next, sent });
     }
 
-    // 4. Upkeep, only while the enemy holds at least one town.
-    if (tickNo % CONFIG.UPKEEP_EVERY_TICKS === 0 && towns.some((c) => c.owner === "enemy")) {
+    // True on the tick where the clock crosses a multiple of `sec` seconds.
+    const every = (sec) => {
+      const period = sec * 1000;
+      return Math.floor((tickNo * CONFIG.TICK_MS) / period) > Math.floor(((tickNo - 1) * CONFIG.TICK_MS) / period);
+    };
+
+    // 4. Upkeep (idle decay).
+    if (every(CONFIG.UPKEEP_EVERY_SEC)) {
       for (const c of towns) {
         if (!CONFIG.UPKEEP_SIDES.includes(c.owner) || c.units <= 1) continue;
         c.units -= 1;
@@ -976,8 +1095,18 @@ class Realm {
       }
     }
 
-    // 5. Festering: undecided towns in hit-but-uncleared chunks grow (future enemies).
-    if (tickNo % CONFIG.FESTER_EVERY_TICKS === 0) {
+    // 5. Lair waves (live rules): every active crater raids the nearest town again.
+    if (every(CONFIG.LAIR_WAVE_EVERY_SEC)) {
+      for (const lair of this.world.activeLairs()) {
+        lair.waves = (lair.waves || 0) + 1;
+        const size = lair.bonus + lair.waves * CONFIG.LAIR_GROWTH;
+        const ev = this.raid(lair.gx, lair.gy, size);
+        if (ev) events.push({ ...ev, lair: { gx: lair.gx, gy: lair.gy, bonus: size } });
+      }
+    }
+
+    // 6. Festering: undecided towns in hit-but-uncleared chunks grow (future enemies).
+    if (every(CONFIG.FESTER_EVERY_SEC)) {
       for (const c of this.clusters.values()) {
         if (c.owner !== "neutral" || !this.world.isTainted(c.cx, c.cy)) continue;
         c.units += 1;
@@ -985,7 +1114,7 @@ class Realm {
       }
     }
 
-    // 6. Attacks. Plans may be stale after earlier strikes; re-check ownership.
+    // 7. Attacks. Plans may be stale after earlier strikes; re-check ownership.
     const order = tickNo % 2 === 0 ? ["player", "enemy"] : ["enemy", "player"];
     for (const side of order) {
       for (const plan of plans[side]) {
@@ -996,8 +1125,10 @@ class Realm {
         if (!res) continue;
         events.push({ kind: "attack", ...res });
         if (res.captured) {
-          if (side === "enemy") this.world.taintChunk(target.cx, target.cy);
-          else if (this.chunkSecured(target.cx, target.cy)) this.world.purifyChunk(target.cx, target.cy);
+          if (this.world.rules === "chunks") {
+            if (side === "enemy") this.world.taintChunk(target.cx, target.cy);
+            else if (this.chunkSecured(target.cx, target.cy)) this.world.purifyChunk(target.cx, target.cy);
+          }
         }
       }
     }
@@ -1050,80 +1181,103 @@ class Realm {
 
   partition(comp) {
     const n = comp.xs.length;
-    const T = CONFIG.CLUSTER_TARGET;
-    const isTown = n >= CONFIG.SETTLEMENT_MIN_POCKET;
     const blank = new Uint8Array(n);
-    for (let i = 0; i < n; i++) blank[i] = this.world.countAdjacentMines(comp.xs[i], comp.ys[i]) === 0 ? 1 : 0;
+    let blanks = 0;
+    for (let i = 0; i < n; i++) {
+      blank[i] = this.world.countAdjacentMines(comp.xs[i], comp.ys[i]) === 0 ? 1 : 0;
+      blanks += blank[i];
+    }
 
-    // Warm start from the clusters already living in this pocket.
+    // Towns already in this pocket are permanent: founded = settled, never moved or dropped.
+    // Non-town clusters (pockets without enough blank land) are just recomputed.
     const seeds = []; // { id, li, prev (old cluster or null), pinned }
     const oldIds = new Set();
     for (let i = 0; i < n; i++) {
       const id = this.idAt(comp.xs[i], comp.ys[i]);
       if (id) oldIds.add(id);
     }
+    let legacy = null; // largest old non-town cluster: its id/colour carries over
     for (const id of oldIds) {
       const c = this.clusters.get(id);
       if (!c) continue;
       this.dropCluster(c);
-      const li = comp.index.get(packCell(c.gx, c.gy));
-      if (li === undefined) continue;
-      seeds.push({ id, li, prev: c, pinned: c.owner === "player" || c.owner === "enemy" });
-    }
-
-    // Hysteresis on cluster count; decided settlements are never dropped.
-    const kMin = Math.max(1, Math.ceil(n / (T * 1.5)));
-    const kMax = Math.max(1, Math.floor(n / (T * 0.6)));
-    const dropped = [];
-    if (seeds.length > kMax) {
-      seeds.sort((a, b) => b.pinned - a.pinned || b.prev.size - a.prev.size || a.id - b.id);
-      const keep = Math.max(kMax, seeds.filter((s) => s.pinned).length);
-      dropped.push(...seeds.splice(keep));
-    }
-    if (seeds.length === 0) {
-      seeds.push({ id: 0, li: this.seatNear(comp, blank, null, -1), prev: null, pinned: false });
-    }
-    // Too few clusters: fill up to the target count by farthest-point insertion.
-    if (seeds.length < kMin) {
-      const kTarget = Math.max(kMin, Math.round(n / T));
-      const field = geodesic(comp, seeds.map((s) => s.li));
-      const { dist } = field;
-      while (seeds.length < kTarget) {
-        let best = 0;
-        for (let i = 1; i < n; i++) if (dist[i] > dist[best]) best = i;
-        if (dist[best] === 0) break;
-        seeds.push({ id: 0, li: best, prev: null, pinned: false });
-        relaxFrom(comp, field, best, seeds.length - 1);
+      if (c.owner) {
+        const li = comp.index.get(packCell(c.gx, c.gy));
+        if (li !== undefined) seeds.push({ id, li, prev: c, pinned: true });
+      } else if (!legacy || c.size > legacy.size) {
+        legacy = c;
       }
     }
+    const isTown = seeds.length > 0 || blanks >= CONFIG.TOWN_MIN_BLANKS;
+    if (seeds.length === 0) {
+      // Founding (or a pocket without enough blank land to hold a town).
+      seeds.push({ id: legacy ? legacy.id : 0, li: this.seatNear(comp, blank, null, -1), prev: legacy, pinned: false });
+    }
 
-    // Geodesic Lloyd: assign -> reseat each free settlement on its region's
-    // blank cell nearest the centre of mass. Pinned settlements stay put.
-    let field = null;
-    for (let iter = 0; iter <= CONFIG.LLOYD_ITERS; iter++) {
-      field = geodesic(comp, seeds.map((s) => s.li));
-      if (iter === CONFIG.LLOYD_ITERS) break;
-      let moved = false;
-      seeds.forEach((s, slot) => {
-        if (s.pinned) return;
-        const li = this.seatNear(comp, blank, field.owner, slot);
-        if (li !== s.li) {
-          s.li = li;
-          moved = true;
+    // Lloyd for the new towns only: each is seated on its region's blank cell
+    // nearest the centre of mass, around the fixed towns.
+    const settle = () => {
+      let f = null;
+      for (let iter = 0; iter <= CONFIG.LLOYD_ITERS; iter++) {
+        f = geodesic(comp, seeds.map((s) => s.li));
+        if (iter === CONFIG.LLOYD_ITERS) break;
+        let moved = false;
+        seeds.forEach((s, slot) => {
+          if (s.pinned) return;
+          const li = this.seatNear(comp, blank, f.owner, slot);
+          if (li !== s.li) {
+            s.li = li;
+            moved = true;
+          }
+        });
+        if (!moved) break;
+      }
+      return f;
+    };
+    let field = settle();
+
+    // Oversized zones found a new town in their far part, if it has enough blank land.
+    if (isTown) {
+      const tried = new Set(); // zones whose far part cannot host a town (right now)
+      for (let guard = 0; guard < 200; guard++) {
+        const sizes = new Array(seeds.length).fill(0);
+        for (let i = 0; i < n; i++) sizes[field.owner[i]]++;
+        let big = -1;
+        for (let slot = 0; slot < seeds.length; slot++) {
+          if (sizes[slot] > CONFIG.ZONE_MAX && !tried.has(seeds[slot]) && (big < 0 || sizes[slot] > sizes[big])) big = slot;
         }
-      });
-      if (!moved) break;
+        if (big < 0) break;
+        // Far part: around the zone's blank cell farthest (by walking) from its town.
+        let far = -1;
+        for (let i = 0; i < n; i++) {
+          if (field.owner[i] === big && blank[i] && (far < 0 || field.dist[i] > field.dist[far])) far = i;
+        }
+        if (far < 0 || field.dist[far] === 0) {
+          tried.add(seeds[big]);
+          continue;
+        }
+        const trial = geodesic(comp, seeds.map((s) => s.li).concat(far));
+        let farBlanks = 0;
+        for (let i = 0; i < n; i++) if (trial.owner[i] === seeds.length && blank[i]) farBlanks++;
+        if (farBlanks < CONFIG.TOWN_MIN_BLANKS) {
+          tried.add(seeds[big]);
+          continue;
+        }
+        seeds.push({ id: 0, li: far, prev: null, pinned: false });
+        field = settle();
+      }
     }
     const { owner, dist, parent } = field;
 
     // Commit clusters.
-    const groups = seeds.map(() => ({ xs: [], ys: [], sx: 0, sy: 0 }));
+    const groups = seeds.map(() => ({ xs: [], ys: [], sx: 0, sy: 0, blanks: 0 }));
     for (let i = 0; i < n; i++) {
       const g = groups[owner[i]];
       g.xs.push(comp.xs[i]);
       g.ys.push(comp.ys[i]);
       g.sx += comp.xs[i] + 0.5;
       g.sy += comp.ys[i] + 0.5;
+      g.blanks += blank[i];
     }
     const touched = [];
     const bySlot = [];
@@ -1138,6 +1292,7 @@ class Realm {
       Object.assign(c, {
         id,
         size: g.xs.length,
+        blanks: g.blanks, // buildable land in the zone; drives the garrison
         mx: g.sx / g.xs.length,
         my: g.sy / g.xs.length,
         gx,
@@ -1149,7 +1304,8 @@ class Realm {
       });
       if (isTown) {
         // Undecided settlements take their seat chunk's status (neutral until cleared).
-        if (!c.owner || c.owner === "neutral") c.owner = Realm.ownerFor(this.world.chunkStatus(c.cx, c.cy));
+        if (this.world.rules === "live") c.owner = c.owner || "player"; // live: yours from founding
+        else if (!c.owner || c.owner === "neutral") c.owner = Realm.ownerFor(this.world.chunkStatus(c.cx, c.cy));
         this.grow(c);
         this.seatAt.set(packCell(gx, gy), id);
         this.incident.set(id, new Set());
@@ -1158,12 +1314,6 @@ class Realm {
       bySlot[slot] = c;
       touched.push(id);
     });
-
-    // Dropped settlements hand their garrison to whoever now holds their seat.
-    for (const d of dropped) {
-      const heir = bySlot[owner[d.li]];
-      if (heir && heir.owner && d.prev.owner) heir.units += d.prev.units;
-    }
 
     if (isTown && seeds.length >= 2) this.buildRoads(comp, bySlot, owner, dist, parent);
     return touched;
@@ -1298,8 +1448,8 @@ const DENSITY_LUT = Array.from({ length: DENSITY_LUT_SIZE }, (_, i) => {
 
 const OPEN_BASE = "#161b22";
 const DEFUSED = {
-  clean: { fill: "#13261c", hover: "#1b3a27", border: "rgba(63, 185, 80, 0.35)", ink: "#3fb950", core: "rgba(63, 185, 80, 0.6)" },
-  tainted: { fill: "#2a2110", border: "rgba(210, 153, 34, 0.35)", ink: "#d29922", core: "rgba(210, 153, 34, 0.6)" }
+  clean: { ink: "#3fb950" }, // yours / clean
+  tainted: { ink: "#d29922" } // enemy's / tainted
 };
 const POCKET_FILLS = CONFIG.POCKET_COLORS.map((c) => mixHex(OPEN_BASE, c, CONFIG.POCKET_TINT_ALPHA));
 
@@ -1345,8 +1495,10 @@ class BoardRenderer {
     };
   }
 
-  addPopup(gx, gy, text) {
-    this.popups.push({ gx, gy, text, t: performance.now() });
+  // quiet: small and dim, for routine events (towns collecting, upkeep) that
+  // should not pull the eye away from sweeping.
+  addPopup(gx, gy, text, quiet = false) {
+    this.popups.push({ gx, gy, text, quiet, t: performance.now() });
   }
 
   renderPopups(now, tilePx) {
@@ -1354,15 +1506,17 @@ class BoardRenderer {
     while (popups.length > 0 && now - popups[0].t > CONFIG.POPUP_TTL) popups.shift();
     if (popups.length === 0) return;
     ctx.save();
-    ctx.font = `800 ${Math.max(12, Math.floor(tilePx * 0.5))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    const loud = `800 ${Math.max(12, Math.floor(tilePx * 0.5))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    const soft = `700 ${Math.max(9, Math.floor(tilePx * 0.32))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const p of popups) {
       const life = (now - p.t) / CONFIG.POPUP_TTL;
       const x = (p.gx + 0.5 - camX) * tilePx + width / 2;
-      const y = (p.gy + 0.5 - camY) * tilePx + height / 2 - life * tilePx * 1.2;
-      ctx.globalAlpha = 1 - life * life;
-      ctx.lineWidth = 3;
+      const y = (p.gy + 0.5 - camY) * tilePx + height / 2 - life * tilePx * (p.quiet ? 0.6 : 1.2);
+      ctx.font = p.quiet ? soft : loud;
+      ctx.globalAlpha = (1 - life * life) * (p.quiet ? 0.5 : 1);
+      ctx.lineWidth = p.quiet ? 2 : 3;
       ctx.strokeStyle = "rgba(13, 17, 23, 0.9)";
       ctx.strokeText(p.text, x, y);
       ctx.fillStyle = p.text === "+0" || p.text === "−1" ? "#8b949e" : p.text.endsWith("☠") ? "#e3b341" : "#7ee787";
@@ -1397,6 +1551,7 @@ class BoardRenderer {
     const dSpan = Math.max(1e-6, Math.max(dStart, CONFIG.DENSITY_MAX) - dStart);
     // Numbers and mine dots are drawn after roads so roads never cover them.
     const glyphs = [];
+    const lairs = []; // active lair centres (live rules), drawn as pulsing halos on top
 
     for (let gy = minGy; gy <= maxGy; gy++) {
       for (let gx = minGx; gx <= maxGx; gx++) {
@@ -1420,6 +1575,7 @@ class BoardRenderer {
           ctx.beginPath();
           ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.12));
           ctx.fill();
+          if (state.exploded && world.isActiveLair(gx, gy)) lairs.push(sx + tilePx / 2, sy + tilePx / 2);
 
           if (state.mine) {
             glyphs.push(0, sx + tilePx / 2, sy + tilePx / 2);
@@ -1428,23 +1584,24 @@ class BoardRenderer {
             const adj = world.countAdjacentMines(gx, gy);
             if (adj > 0) glyphs.push(state.claimed ? adj + 100 : adj, sx + tilePx / 2, sy + tilePx / 2);
           }
-        } else if (state.disabled && state.claimed) {
-          // Claimed mine: ground with a faint dot, so the numbers around it still add up.
-          ctx.fillStyle = OPEN_BASE;
+        } else if (state.mine && state.claimed && !state.exploded) {
+          // Claimed mine: stays a raised (closed-looking) tile with a faint dot, so it
+          // still reads as a mine and the numbers around it still add up.
+          const t = Math.min(1, Math.max(0, (world.densityAt(gx, gy) - dStart) / dSpan));
+          ctx.fillStyle = DENSITY_LUT[Math.round(t * (DENSITY_LUT_SIZE - 1))];
           ctx.beginPath();
-          ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.12));
+          ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.14));
           ctx.fill();
           glyphs.push(-4, sx + tilePx / 2, sy + tilePx / 2);
-        } else if (state.disabled) {
-          // Green = clean, amber = tainted.
-          const look = state.clean ? DEFUSED.clean : DEFUSED.tainted;
-          ctx.fillStyle = isHovered && state.claimable ? look.hover : look.fill;
+        } else if (state.disabled || state.known) {
+          // Known / defused mine: a closed tile with a thin ring (green = yours, amber = enemy's).
+          // Kept subtle so towns claiming nearby do not pull the eye while sweeping.
+          const t = Math.min(1, Math.max(0, (world.densityAt(gx, gy) - dStart) / dSpan));
+          const tint = DENSITY_LUT[Math.round(t * (DENSITY_LUT_SIZE - 1))];
+          ctx.fillStyle = isHovered && state.claimable ? mixHex(tint, "#3fb950", 0.18) : tint;
           ctx.beginPath();
-          ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.12));
+          ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.14));
           ctx.fill();
-          ctx.strokeStyle = look.border;
-          ctx.lineWidth = 1;
-          ctx.stroke();
           glyphs.push(state.clean ? -1 : -2, sx + tilePx / 2, sy + tilePx / 2);
         } else {
           const t = Math.min(1, Math.max(0, (world.densityAt(gx, gy) - dStart) / dSpan));
@@ -1488,22 +1645,20 @@ class BoardRenderer {
       if (kind === -1 || kind === -2) {
         // Defused mine: hollow ring with a small core (green clean, amber tainted).
         const look = kind === -1 ? DEFUSED.clean : DEFUSED.tainted;
+        ctx.globalAlpha = 0.7;
         ctx.strokeStyle = look.ink;
-        ctx.lineWidth = Math.max(1, tilePx * 0.07);
+        ctx.lineWidth = Math.max(1, tilePx * 0.05);
         ctx.beginPath();
-        ctx.arc(glyphs[i + 1], glyphs[i + 2], tilePx * 0.2, 0, Math.PI * 2);
+        ctx.arc(glyphs[i + 1], glyphs[i + 2], tilePx * 0.18, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = look.core;
-        ctx.beginPath();
-        ctx.arc(glyphs[i + 1], glyphs[i + 2], tilePx * 0.07, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.globalAlpha = 1;
       } else if (kind === -4) {
         ctx.fillStyle = "rgba(139, 148, 158, 0.35)";
         ctx.beginPath();
         ctx.arc(glyphs[i + 1], glyphs[i + 2], Math.max(1.5, tilePx * 0.11), 0, Math.PI * 2);
         ctx.fill();
       } else if (kind > 100) {
-        ctx.globalAlpha = 0.28;
+        ctx.globalAlpha = 0.5;
         ctx.fillStyle = CONFIG.NUMBER_COLORS[kind - 100] || "#e6edf3";
         ctx.fillText(String(kind - 100), glyphs[i + 1], glyphs[i + 2] + 1);
         ctx.globalAlpha = 1;
@@ -1519,6 +1674,19 @@ class BoardRenderer {
     }
 
     if (kingdom) this.renderVertices(minGx, maxGx, minGy, maxGy, tilePx);
+    if (lairs.length) {
+      // Active lairs: pulsing amber halo until their chunk is cleared.
+      const pulse = 0.5 + 0.5 * Math.sin(now / 260);
+      ctx.save();
+      ctx.strokeStyle = `rgba(227, 179, 65, ${0.5 + 0.45 * pulse})`;
+      ctx.lineWidth = Math.max(2, tilePx * 0.1);
+      for (let i = 0; i < lairs.length; i += 2) {
+        ctx.beginPath();
+        ctx.arc(lairs[i], lairs[i + 1], tilePx * (0.62 + 0.12 * pulse), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     this.renderPopups(now, tilePx);
     this.renderTrail(now);
   }
@@ -1824,6 +1992,7 @@ class GameApp {
     this.canvas = document.getElementById("board");
     this.ui = {
       modeSelect: document.getElementById("modeSelect"),
+      rulesSelect: document.getElementById("rulesSelect"),
       densitySelect: document.getElementById("densitySelect"),
       rampSelect: document.getElementById("rampSelect"),
       solvedStat: document.getElementById("solvedStat"),
@@ -1860,12 +2029,14 @@ class GameApp {
       parseFloat(this.ui.densitySelect.value),
       randomSeed(),
       this.selectedRamp(),
-      this.ui.modeSelect.value
+      this.ui.modeSelect.value,
+      this.ui.rulesSelect.value
     );
     document.body.dataset.mode = this.world.mode;
     this.realm = new Realm(this.world);
     this.tickNo = 0;
     this.tickAccum = 0;
+    this.elapsedMs = 0; // kingdom clock (excludes pauses)
     this.lastFrame = 0;
     this.paused = false;
     this.world.landOwner = (gx, gy) => {
@@ -1902,6 +2073,7 @@ class GameApp {
     });
     this.ui.rampSelect.addEventListener("change", () => this.resetGame());
     this.ui.modeSelect.addEventListener("change", () => this.resetGame());
+    this.ui.rulesSelect.addEventListener("change", () => this.resetGame());
     this.ui.seamsBtn.addEventListener("click", () => {
       this.renderer.showSeams = !this.renderer.showSeams;
       this.ui.seamsBtn.textContent = `Seams: ${this.renderer.showSeams ? "On" : "Off"}`;
@@ -1934,7 +2106,7 @@ class GameApp {
     return CONFIG.DENSITY_RAMPS[this.ui.rampSelect.value] ?? CONFIG.DENSITY_RAMPS.normal;
   }
   resetGame(density = this.world.density, seed = randomSeed()) {
-    this.world.reset(density, seed, this.selectedRamp(), this.ui.modeSelect.value);
+    this.world.reset(density, seed, this.selectedRamp(), this.ui.modeSelect.value, this.ui.rulesSelect.value);
     this.renderer.selected = null;
     this.fallen = false;
     this.ui.fallen.classList.remove("show");
@@ -1942,6 +2114,7 @@ class GameApp {
     this.realm.reset();
     this.tickNo = 0;
     this.tickAccum = 0;
+    this.elapsedMs = 0;
     this.renderer.trail.length = 0;
     this.renderer.popups.length = 0;
     this.lastHits = 0;
@@ -1966,10 +2139,9 @@ class GameApp {
     }
     this.ui.townsStat.innerHTML = `<span class="own">${mine}</span>·<span class="foe">${enemy}</span>`;
     this.ui.armyStat.textContent = army;
-    const secs = this.tickNo * (CONFIG.TICK_MS / 1000);
-    this.ui.clockStat.textContent = `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}`;
+    this.syncClock();
     this.ui.heartStat.innerHTML = CONFIG.HEARTLAND.map(([cx, cy]) => {
-      const st = this.world.chunkStatus(cx, cy);
+      const st = this.heartlandStatus(cx, cy);
       return `<i class="${st === "tainted" ? "foe" : st === "clean" ? "own" : ""}"></i>`;
     }).join("");
     this.ui.hitsStat.textContent = this.world.hits;
@@ -2001,14 +2173,17 @@ class GameApp {
       if (ev.kind === "collect") {
         for (const { id, units } of ev.gains) {
           const town = this.realm.get(id);
-          r.addPopup(town.gx, town.gy, ev.side === "player" ? `+${units}⚑` : `+${units}☠`);
+          r.addPopup(town.gx, town.gy, ev.side === "player" ? `+${units}⚑` : `+${units}☠`, true);
         }
       } else if (ev.kind === "fester") {
         const town = this.realm.get(ev.town);
-        r.addPopup(town.gx, town.gy, "+1☠");
+        r.addPopup(town.gx, town.gy, "+1☠", true);
       } else if (ev.kind === "upkeep") {
         const town = this.realm.get(ev.town);
-        r.addPopup(town.gx, town.gy, "−1");
+        r.addPopup(town.gx, town.gy, "−1", true);
+      } else if (ev.kind === "raid") {
+        this.renderer.addPopup(ev.lair.gx, ev.lair.gy, `${ev.lair.bonus}☠`);
+        if (this.showRaid(ev)) lost++;
       } else if (ev.kind === "attack") {
         const t = this.realm.get(ev.target);
         r.addPopup(t.gx, t.gy, ev.captured ? `⚔${ev.force}>${ev.defenders}` : `⚔${ev.force}≤${ev.defenders}`);
@@ -2020,7 +2195,61 @@ class GameApp {
     else if (won) this.flashToast(`🏰 Your armies took ${won} town${won === 1 ? "" : "s"}`, "success", 1600);
     const sel = r.selected !== null ? this.realm.get(r.selected) : null;
     if (sel && sel.owner !== "player") r.selected = null;
-    if (CONFIG.HEARTLAND.every(([cx, cy]) => this.world.chunkStatus(cx, cy) === "tainted")) this.fall();
+    this.checkFall();
+    this.syncHUD();
+  }
+
+  /**
+   * Heartland chunk status for the HUD and the fall: chunk rules use the chunk's own
+   * status; live rules look at its towns ("clean" = has a green town, "tainted" =
+   * only amber towns, "open" = no towns yet).
+   */
+  heartlandStatus(cx, cy) {
+    if (this.world.rules !== "live") return this.world.chunkStatus(cx, cy);
+    let any = false;
+    for (const c of this.realm.settlements()) {
+      if (c.cx !== cx || c.cy !== cy) continue;
+      if (c.owner === "player") return "clean";
+      any = true;
+    }
+    return any ? "tainted" : "open";
+  }
+
+  checkFall() {
+    if (this.fallen || this.world.mode !== "kingdom") return;
+    const st = CONFIG.HEARTLAND.map(([cx, cy]) => this.heartlandStatus(cx, cy));
+    const fallen =
+      this.world.rules === "live"
+        ? st.includes("tainted") && !st.includes("clean") // the heartland has towns, none of them yours
+        : st.every((x) => x === "tainted");
+    if (fallen) this.fall();
+  }
+
+  // Popups for a raid event; returns true if the raid captured a town.
+  showRaid(ev) {
+    if (!ev) return false;
+    const t = this.realm.get(ev.town);
+    if (ev.joined) {
+      this.renderer.addPopup(t.gx, t.gy, `+${ev.force}☠`);
+      return false;
+    }
+    this.renderer.addPopup(t.gx, t.gy, ev.captured ? `⚔${ev.force}>${ev.defenders}` : `⚔${ev.force}≤${ev.defenders}`);
+    return !!ev.captured;
+  }
+
+  // Live rules: each mine hit raids the nearest town.
+  processHits() {
+    const hits = this.world.drainHits();
+    if (hits.length === 0 || this.world.mode !== "kingdom" || this.world.rules !== "live") return;
+    let lost = 0;
+    for (const h of hits) {
+      this.renderer.addPopup(h.gx, h.gy, `${h.bonus}☠`);
+      if (this.showRaid(this.realm.raid(h.gx, h.gy, h.bonus))) lost++;
+    }
+    if (lost) this.flashToast(`🔥 A raid took ${lost === 1 ? "a town" : lost + " towns"}!`, "danger", 2200);
+    const sel = this.renderer.selected !== null ? this.realm.get(this.renderer.selected) : null;
+    if (sel && sel.owner !== "player") this.renderer.selected = null;
+    this.checkFall();
     this.syncHUD();
   }
 
@@ -2107,8 +2336,9 @@ class GameApp {
     let green = 0;
     let amber = 0;
     let enemyBonus = 0;
+    const live = kingdom && this.world.rules === "live";
     for (const c of solved) {
-      if (!kingdom) continue;
+      if (!kingdom || live) continue;
       this.realm.settleChunk(c.cx, c.cy);
       for (const { id, units } of this.realm.applyCraters(c.cx, c.cy)) {
         const town = this.realm.get(id);
@@ -2128,7 +2358,11 @@ class GameApp {
     const cleanMines = clean.reduce((n, c) => n + c.mines, 0);
     const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
     const what = solved.length === 1 ? "Chunk cleared" : `${solved.length} chunks cleared`;
-    if (!kingdom) {
+    if (live) {
+      const lairs = solved.reduce((n, c) => n + this.world.chunks.get(`${c.cx},${c.cy}`).craters.length, 0);
+      const tail = lairs ? ` · ${plural(lairs, "lair")} silenced` : "";
+      this.flashToast(`🛡️ ${what} — ${plural(mines, "mine")} disabled${tail}`, "success", 2400);
+    } else if (!kingdom) {
       const tail = clean.length === solved.length ? "clean" : clean.length === 0 ? "after a hit" : `${clean.length} clean`;
       this.flashToast(`🛡️ ${what} ${tail} — ${plural(mines, "mine")} disabled`, clean.length ? "success" : "warn", 2400);
     } else if (clean.length === solved.length) {
@@ -2141,7 +2375,7 @@ class GameApp {
       this.flashToast(`⚔️ ${what} after a hit — ${towns}${extra}`, "warn", 2800);
     }
 
-    if (kingdom && CONFIG.HEARTLAND.every(([cx, cy]) => this.world.chunkStatus(cx, cy) === "tainted")) this.fall();
+    this.checkFall();
     this.syncHUD();
   }
 
@@ -2154,6 +2388,12 @@ class GameApp {
       `resources ${w.claimedTotal} · enemy harvest ${w.enemyHarvest} · ` +
       `lasted ${this.ui.clockStat.textContent}`;
     this.ui.fallen.classList.add("show");
+  }
+
+  syncClock() {
+    const secs = Math.floor(this.elapsedMs / 1000);
+    const text = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+    if (text !== this.ui.clockStat.textContent) this.ui.clockStat.textContent = text;
   }
 
   // Density under the camera centre; cheap, so refreshed per frame (covers panning).
@@ -2171,6 +2411,8 @@ class GameApp {
     this.lastFrame = now;
     if (this.world.mode === "kingdom" && this.world.firstMoveDone && !this.fallen && !this.paused) {
       this.tickAccum += dt;
+      this.elapsedMs += dt;
+      this.syncClock();
       while (this.tickAccum >= CONFIG.TICK_MS) {
         this.tickAccum -= CONFIG.TICK_MS;
         this.runTick();
@@ -2183,6 +2425,9 @@ class GameApp {
       // Classic mode has no settlements/roads/clusters; the logs are just discarded.
       if (this.world.mode === "kingdom") {
         if (this.realm.update(log)) this.syncHUD();
+        this.processHits(); // after the realm update, so a town founded by the same reveal counts
+      } else {
+        this.world.drainHits();
       }
       // After the road graph, so settlements founded by the clearing reveal get settled too.
       this.processSolved();
