@@ -1472,6 +1472,7 @@ class BoardRenderer {
     this.camY = 0;
     this.zoom = 1;
     this.showSeams = false;
+    this.heartStatus = null; // (cx, cy) -> "open" | "clean" | "tainted", installed by the app
 
     this.hoverCell = null;
     this.trail = [];
@@ -1639,6 +1640,7 @@ class BoardRenderer {
 
     const kingdom = world.mode === "kingdom";
     if (kingdom && this.showRoads) this.renderRoads(minGx, maxGx, minGy, maxGy, tilePx);
+    if (kingdom) this.renderChunkBorders(minGx, maxGx, minGy, maxGy, tilePx);
 
     for (let i = 0; i < glyphs.length; i += 3) {
       const kind = glyphs[i];
@@ -1689,6 +1691,76 @@ class BoardRenderer {
     }
     this.renderPopups(now, tilePx);
     this.renderTrail(now);
+  }
+
+  /**
+   * Meaningful chunk borders (independent of the Seams debug view):
+   *  - the 4 heartland chunks, outlined in their status colour (green / amber / grey dashed);
+   *  - red: a chunk that must be cleared — active lairs (live rules) or a hit that is
+   *    festering (chunk rules) — labelled with the safe cells still to open.
+   */
+  renderChunkBorders(minGx, maxGx, minGy, maxGy, tilePx) {
+    const { ctx, camX, camY, width, height, world } = this;
+    const size = CONFIG.CHUNK_SIZE;
+    const toX = (gx) => (gx - camX) * tilePx + width / 2;
+    const toY = (gy) => (gy - camY) * tilePx + height / 2;
+    const outline = (cx, cy, inset, color, lineWidth, dash) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.roundRect(
+        toX(cx * size) + inset,
+        toY(cy * size) + inset,
+        size * tilePx - 2 * inset,
+        size * tilePx - 2 * inset,
+        Math.max(4, tilePx * 0.4)
+      );
+      ctx.stroke();
+    };
+    const w = Math.max(1, Math.min(1.75, tilePx * 0.05));
+    ctx.save();
+
+    if (this.heartStatus) {
+      for (const [cx, cy] of CONFIG.HEARTLAND) {
+        const st = this.heartStatus(cx, cy);
+        const color =
+          st === "clean" ? "rgba(63, 185, 80, 0.38)" : st === "tainted" ? "rgba(210, 153, 34, 0.5)" : "rgba(139, 148, 158, 0.28)";
+        outline(cx, cy, 3, color, w, st === "open" ? [6, 6] : []);
+      }
+    }
+
+    const cx0 = Math.floor(minGx / size);
+    const cx1 = Math.floor(maxGx / size);
+    const cy0 = Math.floor(minGy / size);
+    const cy1 = Math.floor(maxGy / size);
+    ctx.font = `600 ${Math.max(10, Math.floor(tilePx * 0.32))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const chunk = world.chunks.get(`${cx},${cy}`);
+        if (!chunk || chunk.disabled) continue;
+        const mustClear = world.rules === "live" ? chunk.craters.length > 0 : chunk.tainted;
+        if (!mustClear) continue;
+        const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 400);
+        outline(cx, cy, 1, `rgba(248, 81, 73, ${0.35 + 0.2 * pulse})`, w, []);
+        if (tilePx >= 10) {
+          const label = `☠ ${chunk.safeLeft} left`;
+          const x = toX(cx * size) + 8;
+          const y = toY(cy * size) + 6;
+          const tw = ctx.measureText(label).width;
+          ctx.fillStyle = "rgba(13, 17, 23, 0.6)";
+          ctx.beginPath();
+          ctx.roundRect(x - 4, y - 2, tw + 8, Math.max(13, tilePx * 0.32) + 4, 5);
+          ctx.fill();
+          ctx.fillStyle = "rgba(255, 123, 114, 0.85)";
+          ctx.fillText(label, x, y);
+        }
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
   }
 
   // Roads as smoothed polylines through cell centres (quadratic curves via midpoints).
@@ -1865,6 +1937,7 @@ class InputController {
     this.onStateChange = onStateChange;
     this.onTap = onTap; // (worldX, worldY) float coords; fired for a click without drag on open ground
     this.onClaim = null; // (result) after a successful claim
+    this.isFrozen = () => false; // paused: only panning/zooming is allowed
     this.downX = 0;
     this.downY = 0;
     this.dragged = false;
@@ -1906,7 +1979,7 @@ class InputController {
     this.dragged = false;
     const cell = this.renderer.screenToWorld(e.clientX, e.clientY);
     const state = this.world.getCellState(cell.gx, cell.gy);
-    const panButton = e.button === 1 || e.button === 2 || this.spacePressed;
+    const panButton = e.button === 1 || e.button === 2 || this.spacePressed || this.isFrozen();
     if (!panButton && state.claimable) {
       // Claim gesture: tap a claimable mine, or swipe to claim every one you cross.
       this.gestureMode = "claim";
@@ -1960,7 +2033,7 @@ class InputController {
   }
   endGesture(e) {
     if (e.pointerId !== this.activePointerId) return;
-    if (e.type === "pointerup" && this.gestureMode === "pan" && !this.dragged && e.button === 0) {
+    if (e.type === "pointerup" && this.gestureMode === "pan" && !this.dragged && e.button === 0 && !this.isFrozen()) {
       const r = this.renderer;
       const tilePx = CONFIG.BASE_TILE * r.zoom;
       this.onTap((e.clientX - r.width / 2) / tilePx + r.camX, (e.clientY - r.height / 2) / tilePx + r.camY);
@@ -2011,6 +2084,16 @@ class GameApp {
       seamsBtn: document.getElementById("seamsBtn"),
       centerBtn: document.getElementById("centerBtn"),
       resetBtn: document.getElementById("resetBtn"),
+      helpBtn: document.getElementById("helpBtn"),
+      helpModal: document.getElementById("helpModal"),
+      settingsBtn: document.getElementById("settingsBtn"),
+      settingsModal: document.getElementById("settingsModal"),
+      newWorldModal: document.getElementById("newWorldModal"),
+      newWorldStart: document.getElementById("newWorldStart"),
+      rulesRow: document.getElementById("rulesRow"),
+      seedInput: document.getElementById("seedInput"),
+      seedError: document.getElementById("seedError"),
+      seedBox: document.getElementById("seedBox"),
       toast: document.getElementById("toast"),
       hitsStat: document.getElementById("hitsStat"),
       clearedStat: document.getElementById("clearedStat"),
@@ -2045,6 +2128,7 @@ class GameApp {
     };
     this.lastPocketUpdate = 0;
     this.renderer = new BoardRenderer(this.canvas, this.world, this.realm);
+    this.renderer.heartStatus = (cx, cy) => this.heartlandStatus(cx, cy);
     this.input = new InputController(
       this.canvas,
       this.world,
@@ -2068,12 +2152,15 @@ class GameApp {
     requestAnimationFrame((now) => this.loop(now));
   }
   bindUI() {
-    this.ui.densitySelect.addEventListener("change", () => {
-      this.resetGame(parseFloat(this.ui.densitySelect.value));
+    // World setup lives in the New world sheet: nothing resets until Start.
+    this.ui.modeSelect.addEventListener("change", () => this.syncRulesRow());
+    this.ui.newWorldStart.addEventListener("click", () => this.startNewWorld());
+    this.ui.seedInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") this.startNewWorld();
     });
-    this.ui.rampSelect.addEventListener("change", () => this.resetGame());
-    this.ui.modeSelect.addEventListener("change", () => this.resetGame());
-    this.ui.rulesSelect.addEventListener("change", () => this.resetGame());
+    this.ui.seedInput.addEventListener("input", () => (this.ui.seedError.textContent = ""));
+    this.ui.settingsBtn.addEventListener("click", () => this.openModal(this.ui.settingsModal));
+    this.ui.seedBox.addEventListener("click", () => this.copySeed());
     this.ui.seamsBtn.addEventListener("click", () => {
       this.renderer.showSeams = !this.renderer.showSeams;
       this.ui.seamsBtn.textContent = `Seams: ${this.renderer.showSeams ? "On" : "Off"}`;
@@ -2093,24 +2180,101 @@ class GameApp {
       this.renderer.camX = 0;
       this.renderer.camY = 0;
     });
-    this.ui.resetBtn.addEventListener("click", () => this.resetGame());
-    this.ui.pauseBtn.addEventListener("click", () => {
-      this.paused = !this.paused;
-      this.ui.pauseBtn.textContent = this.paused ? "▶ Resume" : "❚❚ Pause";
-      this.ui.pauseBtn.classList.toggle("active", this.paused);
+    this.ui.resetBtn.addEventListener("click", () => this.openNewWorld(false));
+    this.ui.helpBtn.addEventListener("click", () => this.openModal(this.ui.helpModal));
+    // Modals: one open at a time; it holds the kingdom clock. Close with ✕/Cancel,
+    // a tap on the backdrop, or Esc.
+    this.modal = null;
+    for (const m of document.querySelectorAll(".modal")) {
+      m.addEventListener("click", (e) => {
+        if (e.target === m || e.target.closest("[data-close]")) this.closeModal();
+      });
+    }
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.modal) this.closeModal();
     });
-    this.ui.replayBtn.addEventListener("click", () => this.resetGame(this.world.density, this.world.seed));
-    this.ui.fallenNewBtn.addEventListener("click", () => this.resetGame());
+    this.ui.pauseBtn.addEventListener("click", () => this.setPaused(!this.paused));
+    this.input.isFrozen = () => this.paused && this.world.mode === "kingdom";
+    this.ui.replayBtn.addEventListener("click", () => this.openNewWorld(true));
+    this.ui.fallenNewBtn.addEventListener("click", () => this.openNewWorld(false));
   }
+  openModal(el) {
+    if (this.modal) this.modal.classList.remove("show");
+    this.modal = el;
+    el.classList.add("show");
+  }
+
+  closeModal() {
+    if (this.modal) this.modal.classList.remove("show");
+    this.modal = null;
+  }
+
+  syncRulesRow() {
+    this.ui.rulesRow.style.display = this.ui.modeSelect.value === "kingdom" ? "" : "none";
+  }
+
+  /** New world sheet, pre-set to the current world; `replay` fills in its seed. */
+  openNewWorld(replay) {
+    const w = this.world;
+    this.ui.modeSelect.value = w.mode;
+    this.ui.rulesSelect.value = w.rules;
+    this.ui.densitySelect.value = String(w.density);
+    const ramp = Object.keys(CONFIG.DENSITY_RAMPS).find((k) => CONFIG.DENSITY_RAMPS[k] === w.ramp);
+    if (ramp) this.ui.rampSelect.value = ramp;
+    this.ui.seedInput.value = replay ? formatSeed(w.seed) : "";
+    this.ui.seedError.textContent = "";
+    this.syncRulesRow();
+    this.openModal(this.ui.newWorldModal);
+  }
+
+  startNewWorld() {
+    const text = this.ui.seedInput.value.trim();
+    let seed = randomSeed();
+    if (text) {
+      const n = /^[0-9a-z]{1,7}$/i.test(text) ? parseInt(text, 36) : NaN;
+      if (!(n >= 0 && n <= 0xffffffff)) {
+        this.ui.seedError.textContent = "A seed is up to 7 letters/digits, like the one shown in the stats.";
+        return;
+      }
+      seed = n >>> 0;
+    }
+    this.closeModal();
+    this.resetGame(parseFloat(this.ui.densitySelect.value), seed);
+  }
+
+  copySeed() {
+    const seed = formatSeed(this.world.seed);
+    const done = () => this.flashToast(`📋 Seed ${seed} copied`, "success", 1600);
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(seed).then(done, () => this.flashToast(`Seed: ${seed}`, "success", 3000));
+    } else {
+      this.flashToast(`Seed: ${seed}`, "success", 3000);
+    }
+  }
+
   selectedRamp() {
     return CONFIG.DENSITY_RAMPS[this.ui.rampSelect.value] ?? CONFIG.DENSITY_RAMPS.normal;
   }
+  // Real pause (kingdom): the clock stops and the board takes no game actions;
+  // panning and zooming still work.
+  setPaused(paused) {
+    this.paused = paused;
+    const btn = this.ui.pauseBtn;
+    btn.classList.toggle("active", paused);
+    btn.title = paused ? "Resume" : "Pause";
+    btn.setAttribute("aria-label", btn.title);
+    btn.setAttribute("aria-pressed", String(paused));
+    document.body.classList.toggle("paused", paused && this.world.mode === "kingdom");
+    if (paused) this.renderer.selected = null;
+  }
+
   resetGame(density = this.world.density, seed = randomSeed()) {
     this.world.reset(density, seed, this.selectedRamp(), this.ui.modeSelect.value, this.ui.rulesSelect.value);
     this.renderer.selected = null;
     this.fallen = false;
     this.ui.fallen.classList.remove("show");
     document.body.dataset.mode = this.world.mode;
+    this.setPaused(false);
     this.realm.reset();
     this.tickNo = 0;
     this.tickAccum = 0;
@@ -2409,7 +2573,7 @@ class GameApp {
     // Kingdom clock: starts at the first click, stops on pause or fall.
     const dt = this.lastFrame ? Math.min(250, now - this.lastFrame) : 0;
     this.lastFrame = now;
-    if (this.world.mode === "kingdom" && this.world.firstMoveDone && !this.fallen && !this.paused) {
+    if (this.world.mode === "kingdom" && this.world.firstMoveDone && !this.fallen && !this.paused && !this.modal) {
       this.tickAccum += dt;
       this.elapsedMs += dt;
       this.syncClock();

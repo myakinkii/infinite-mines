@@ -121,31 +121,247 @@ button.active {
   color: var(--accent);
 }
 
-.hint {
+.dock {
   position: fixed;
-  bottom: 14px;
   left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
+  display: flex;
+  gap: 12px;
+  padding: 6px;
   background: var(--panel);
   backdrop-filter: blur(10px);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 6px 16px;
-  font-size: 12px;
-  color: var(--muted);
-  pointer-events: none;
-  white-space: nowrap;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  z-index: 10;
 }
 
-.hint strong {
-  color: var(--text);
+.dock-btn {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.dock-btn svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dock-btn svg .fill {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* Pause button shows ❚❚ while running and ▶ while paused. */
+#pauseBtn .icon-play,
+#pauseBtn.active .icon-pause { display: none; }
+#pauseBtn.active .icon-play { display: block; }
+body[data-mode="classic"] .dock .kingdom-only { display: none; }
+
+.paused-badge {
+  position: fixed;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  display: none;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  z-index: 15;
+}
+
+body.paused .paused-badge { display: block; }
+body.paused canvas { cursor: grab; }
+
+.dock-btn:active {
+  transform: scale(0.94);
+}
+
+.modal {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(13, 17, 23, 0.55);
+  backdrop-filter: blur(3px);
+  z-index: 40;
+}
+
+.modal.show {
+  display: flex;
+}
+
+.modal-card {
+  width: min(460px, 100%);
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+  background: #161b22;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px 20px 20px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.modal-head h2 {
+  font-size: 17px;
+}
+
+.modal-close {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.modal-card h3 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--accent);
+  margin: 14px 0 6px;
+}
+
+.modal-card dl {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.modal-card dt {
+  font-weight: 700;
+}
+
+.modal-card dd {
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+body[data-mode="classic"] .modal-card .kingdom-only {
+  display: none;
+}
+
+.modal-head h2 {
+  margin-top: 2px;
+}
+
+.form {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.form label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.form select,
+.form input {
+  width: 100%;
+  font-size: 15px; /* >= 15px keeps mobile browsers from zooming in on focus */
+  padding: 9px 11px;
+}
+
+.form input {
+  background: #0d1117;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.form input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.form-error {
+  min-height: 1em;
+  font-size: 12px;
+  color: #ffa198;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.modal-actions button {
+  padding: 9px 16px;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0d1117;
+}
+
+button.primary:hover {
+  background: #7dd3fc;
+  border-color: #7dd3fc;
+}
+
+.toggles {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.toggles button {
+  padding: 11px 14px;
+  text-align: left;
+}
+
+.seed-stat {
+  cursor: pointer;
+}
+
+.seed-stat:hover .stat-value {
+  color: var(--accent);
 }
 
 .toast {
   position: fixed;
-  bottom: 56px;
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px)); /* above the dock */
   left: 50%;
   transform: translateX(-50%);
   background: rgba(248, 81, 73, 0.16);
@@ -241,5 +457,3 @@ body[data-mode="classic"] .kingdom-only {
 .fallen-card p { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
 .fallen-card .fallen-stats { color: var(--text); }
 .fallen-actions { display: flex; gap: 10px; justify-content: center; margin-top: 12px; }
-.hint .kingdom-only { display: inline; }
-body[data-mode="classic"] .hint .kingdom-only { display: none; }

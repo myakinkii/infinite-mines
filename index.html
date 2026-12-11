@@ -9,41 +9,6 @@
 <body>
   <header class="hud">
     <div class="bar">
-      <div class="title">
-        <span>INFINITE SWEEPER</span>
-        <span class="badge">NO-FLAG</span>
-      </div>
-
-      <select id="modeSelect" title="Classic: endless minesweeper. Kingdom: settle, build roads, harvest resources.">
-        <option value="classic">Classic</option>
-        <option value="kingdom" selected>Kingdom</option>
-      </select>
-
-      <select id="rulesSelect" class="kingdom-only" title="Live: towns are yours at once, hits raid the nearest town. Chunks: towns are decided when their chunk is cleared.">
-        <option value="live" selected>Rules: Live</option>
-        <option value="chunks">Rules: Chunks</option>
-      </select>
-
-      <select id="densitySelect" title="Starting mine density at the origin (grows with distance)">
-        <option value="0.15625">Intermediate (start 15.6%)</option>
-        <option value="0.20625">Expert (start 20.6%)</option>
-      </select>
-
-      <select id="rampSelect" title="How fast density rises with distance from the origin">
-        <option value="gentle">Ramp: Gentle</option>
-        <option value="normal" selected>Ramp: Normal</option>
-        <option value="steep">Ramp: Steep</option>
-      </select>
-
-      <button id="pauseBtn" class="kingdom-only" title="Pause the kingdom clock (towns act every 3 seconds)">❚❚ Pause</button>
-      <button id="roadsBtn" class="active kingdom-only" title="Toggle road graph between openings">Roads: On</button>
-      <button id="clustersBtn" class="kingdom-only" title="Colour each settlement's land (its cluster)">Clusters: Off</button>
-      <button id="seamsBtn" title="Toggle chunk stitch seams">Seams: Off</button>
-      <button id="centerBtn" title="Re-center camera to origin (0,0)">Origin</button>
-      <button id="resetBtn" title="Start a fresh infinite world">New World</button>
-    </div>
-
-    <div class="bar">
       <div class="stat">
         <span class="stat-label">Cleared</span>
         <span class="stat-value" id="clearedStat">0</span>
@@ -88,7 +53,7 @@
         <span class="stat-label">Density</span>
         <span class="stat-value" id="densityStat">0%</span>
       </div>
-      <div class="stat">
+      <div class="stat seed-stat" id="seedBox" title="Tap to copy the seed (to replay this world or challenge a friend)">
         <span class="stat-label">Seed</span>
         <span class="stat-value" id="seedStat">—</span>
       </div>
@@ -105,22 +70,129 @@
       <p>All four heartland chunks are in enemy hands.</p>
       <p class="fallen-stats" id="fallenStats"></p>
       <div class="fallen-actions">
-        <button id="replayBtn" class="active">Replay this seed</button>
-        <button id="fallenNewBtn">New World</button>
+        <button id="replayBtn" class="active">Replay this seed…</button>
+        <button id="fallenNewBtn">New world…</button>
       </div>
     </div>
   </div>
+
+  <div class="modal" id="newWorldModal" role="dialog" aria-modal="true" aria-labelledby="newWorldTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="newWorldTitle">New world</h2>
+        <button class="modal-close" data-close aria-label="Close">✕</button>
+      </div>
+      <div class="form">
+        <label>Mode
+          <select id="modeSelect" title="Classic: endless minesweeper. Kingdom: settle, build roads, harvest resources.">
+            <option value="classic">Classic — endless minesweeper</option>
+            <option value="kingdom" selected>Kingdom</option>
+          </select>
+        </label>
+        <label id="rulesRow">Rules
+          <select id="rulesSelect" title="Live: towns are yours at once, hits raid the nearest town. Chunks: towns are decided when their chunk is cleared.">
+            <option value="live" selected>Live — towns act at once, hits raid</option>
+            <option value="chunks">Chunks — decided when a chunk is cleared</option>
+          </select>
+        </label>
+        <label>Starting density
+          <select id="densitySelect" title="Starting mine density at the origin (grows with distance)">
+            <option value="0.15625">Intermediate — 15.6%</option>
+            <option value="0.20625">Expert — 20.6%</option>
+          </select>
+        </label>
+        <label>Density ramp
+          <select id="rampSelect" title="How fast density rises with distance from the origin">
+            <option value="gentle">Gentle</option>
+            <option value="normal" selected>Normal</option>
+            <option value="steep">Steep</option>
+          </select>
+        </label>
+        <label>Seed
+          <input id="seedInput" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="7" placeholder="Random" />
+        </label>
+        <p class="form-error" id="seedError" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button data-close>Cancel</button>
+        <button id="newWorldStart" class="primary">Start</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="settingsTitle">View</h2>
+        <button class="modal-close" data-close aria-label="Close">✕</button>
+      </div>
+      <div class="toggles">
+        <button id="roadsBtn" class="active kingdom-only" title="Toggle the roads between towns">Roads: On</button>
+        <button id="clustersBtn" class="kingdom-only" title="Colour each town's zone of influence">Clusters: Off</button>
+        <button id="seamsBtn" title="Show every chunk boundary (debug)">Seams: Off</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="paused-badge" id="pausedBadge">Paused — look around, then ▶ to resume</div>
 
   <div class="toast" id="toast">
     <span id="toastText"></span>
   </div>
 
-  <footer class="hint">
-    <strong>Drag from closed tile:</strong> Swipe-reveal &nbsp;·&nbsp;
-    <strong>Drag from open tile:</strong> Pan board &nbsp;·&nbsp;
-    <strong>Scroll:</strong> Zoom
-    <span class="kingdom-only">&nbsp;·&nbsp; <strong>Click amber town:</strong> Attack with all road-linked garrisons &nbsp;·&nbsp; <strong>Your town → your neighbour:</strong> Move</span>
-  </footer>
+  <nav class="dock" aria-label="Game controls">
+    <button id="resetBtn" class="dock-btn" title="New world" aria-label="New world">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+    </button>
+    <button id="centerBtn" class="dock-btn" title="Go to origin" aria-label="Go to origin">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" class="fill"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+    </button>
+    <button id="pauseBtn" class="dock-btn kingdom-only" title="Pause" aria-label="Pause" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-pause"><path d="M9 6v12M15 6v12"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-play"><path d="M8 5.5v13l10.5-6.5z" class="fill"/></svg>
+    </button>
+    <button id="settingsBtn" class="dock-btn" title="View settings" aria-label="View settings" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.55 1.55M17.15 17.15l1.55 1.55M5.3 18.7l1.55-1.55M17.15 6.85l1.55-1.55"/></svg>
+    </button>
+    <button id="helpBtn" class="dock-btn dock-help" title="How to play" aria-label="How to play" aria-haspopup="dialog">?</button>
+  </nav>
+
+  <div class="modal" id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="title">INFINITE SWEEPER <span class="badge">NO-FLAG</span></div>
+          <h2 id="helpTitle">How to play</h2>
+        </div>
+        <button class="modal-close" data-close aria-label="Close">✕</button>
+      </div>
+
+      <section>
+        <h3>Controls</h3>
+        <dl>
+          <dt>Tap / drag from a closed tile</dt><dd>Reveal (swipe to reveal a whole line)</dd>
+          <dt>Drag from an open tile</dt><dd>Pan the board (also right / middle mouse, or hold Space)</dd>
+          <dt>Scroll</dt><dd>Zoom</dd>
+          <dt>No flags</dt><dd>Mines are never marked: you keep them in your head</dd>
+          <dt class="kingdom-only">❚❚ Pause</dt><dd class="kingdom-only">Freezes the kingdom and the board; you can still pan and zoom</dd>
+        </dl>
+      </section>
+
+      <section class="kingdom-only">
+        <h3>Kingdom</h3>
+        <dl>
+          <dt>Towns</dt><dd>Founded on open pockets with blank cells; the coloured land around each is its zone</dd>
+          <dt>Tap an amber town</dt><dd>Attack with every green town on a road to it; bigger number wins</dd>
+          <dt>Tap your town, then a neighbour</dt><dd>Move all but one unit along the road</dd>
+          <dt>Tap a green-ringed mine</dt><dd>Claim it: the 2+ numbers around it become units</dd>
+          <dt>Every 3 s</dt><dd>Towns collect, gather at the front and attack on their own</dd>
+          <dt>Hitting a mine</dt><dd>Raids the nearest town, then the crater sends stronger waves every 15 s until its chunk is cleared</dd>
+          <dt>Upkeep</dt><dd>Green towns lose 1 unit every 15 s: keep sweeping</dd>
+          <dt>The fall</dt><dd>Lose every town in the 4 heartland chunks around the origin and the kingdom falls</dd>
+        </dl>
+      </section>
+    </div>
+  </div>
 
   <canvas id="board"></canvas>
 
