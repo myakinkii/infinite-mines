@@ -1,3 +1,5 @@
+import { solveProvince, classifyCell } from "./solver.js";
+
 const CONFIG = {
   CHUNK_SIZE: 16,
   BASE_TILE: 34,
@@ -35,6 +37,8 @@ const CONFIG = {
   // Kingdom clock: every TICK_MS each green/amber town takes one action
   // (attack > collect > move), starting at the first click.
   TICK_MS: 3000,
+  ASSIST_STEP_MS: 450, // the solver opens one cell (or one flood) per step: slow enough to watch
+  ASSIST_FEE: 3, // kingdom: resources per solver click (a typical click opens ~2, pockets pay more)
   // Upkeep ("idle decay"): every UPKEEP_EVERY_SEC seconds, towns of UPKEEP_SIDES lose
   // 1 unit (never below 1). Standing still bleeds the army; collecting refills it.
   UPKEEP_EVERY_SEC: 15,
@@ -90,6 +94,27 @@ function randomSeed() {
   return crypto.getRandomValues(new Uint32Array(1))[0];
 }
 
+/**
+ * Notation. A province is a chunk, named by compass from the origin, which sits
+ * where four provinces meet: S1E1 holds (0,0), N1E1 is just north of it, S2W1 is
+ * two provinces south and one west. Inside a province, cells read like a page
+ * (x right, y down): columns A-H then AA-HH (doubled = east half), rows 1-16, so
+ * each 8x8 quarter is a chess board. The origin cell is "S1E1 A1".
+ */
+function provinceName(cx, cy) {
+  return (cy < 0 ? `N${-cy}` : `S${cy + 1}`) + (cx < 0 ? `W${-cx}` : `E${cx + 1}`);
+}
+
+function cellAddress(gx, gy) {
+  const size = CONFIG.CHUNK_SIZE;
+  const cx = Math.floor(gx / size);
+  const cy = Math.floor(gy / size);
+  const lx = gx - cx * size;
+  const ly = gy - cy * size;
+  const letter = "ABCDEFGH"[lx % 8];
+  return `${provinceName(cx, cy)} ${lx < 8 ? letter : letter + letter}${ly + 1}`;
+}
+
 function formatSeed(seed) {
   return seed.toString(36).toUpperCase().padStart(7, "0");
 }
@@ -98,8 +123,11 @@ function formatSeed(seed) {
  * Procedural chunk storage, seam stitching, and BFS flood-fill logic.
  */
 class ChunkWorld {
-  constructor(density = 0.15625, seed = randomSeed(), ramp = CONFIG.DENSITY_RAMPS.normal, mode = "kingdom", rules = "live") {
+  constructor(density = 0.15625, seed = randomSeed(), ramp = CONFIG.DENSITY_RAMPS.normal, mode = "kingdom", rules = "live", goal = 0) {
     // A world is fully defined by (mode, rules, seed, density, ramp) + the move sequence.
+    // Goal: 0 = endless, or 6 / 7 / 8 = hold that many cells showing exactly that digit.
+    this.goal = goal;
+    this.relics = []; // { gx, gy } goal-digit cells opened so far
     this.mode = mode; // "classic" = endless minesweeper, "kingdom" = settlements, roads, resources
     // Kingdom rules: "live" = towns are yours when founded, hits raid the nearest town,
     // mines are claimable once all their safe neighbours are open;
@@ -110,6 +138,7 @@ class ChunkWorld {
     this.ramp = ramp; // distance scale of the density rise (cells)
     this.chunks = new Map();
     this.firstMoveDone = false;
+    this.firstClick = null; // { gx, gy }: with the seed and settings it fully defines the minefield
     this.clearedCount = 0;
     this.hits = 0; // mines stepped on; non-fatal, play continues
     this.solvedChunks = 0; // chunks with every safe cell open; their mines are disabled
@@ -117,6 +146,7 @@ class ChunkWorld {
     this.solvedLog = []; // { cx, cy, mines, clean } per newly solved chunk, drained by the app
     this.claimedMines = 0;
     this.claimedTotal = 0; // total resources harvested (sum of harvested numbers)
+    this.spent = 0; // resources paid to the solver
     this.enemyHarvest = 0; // numbers harvested by enemy towns
     this.resources = new Array(9).fill(0); // resources[d] = harvested number cells showing d
     this.revealedLog = []; // newly opened safe cells [x, y, ...], drained each update
@@ -126,7 +156,9 @@ class ChunkWorld {
     this.landOwner = null;
   }
 
-  reset(density = this.density, seed = randomSeed(), ramp = this.ramp, mode = this.mode, rules = this.rules) {
+  reset(density = this.density, seed = randomSeed(), ramp = this.ramp, mode = this.mode, rules = this.rules, goal = this.goal) {
+    this.goal = goal;
+    this.relics = [];
     this.mode = mode;
     this.rules = rules;
     this.density = density;
@@ -134,6 +166,7 @@ class ChunkWorld {
     this.ramp = ramp;
     this.chunks.clear();
     this.firstMoveDone = false;
+    this.firstClick = null; // { gx, gy }: with the seed and settings it fully defines the minefield
     this.clearedCount = 0;
     this.hits = 0;
     this.solvedChunks = 0;
@@ -141,6 +174,7 @@ class ChunkWorld {
     this.solvedLog = [];
     this.claimedMines = 0;
     this.claimedTotal = 0;
+    this.spent = 0; // resources paid to the solver
     this.enemyHarvest = 0;
     this.resources = new Array(9).fill(0);
     this.revealedLog = [];
@@ -298,6 +332,10 @@ class ChunkWorld {
     }
   }
 
+  get balance() {
+    return this.claimedTotal - this.spent;
+  }
+
   getCellState(gx, gy) {
     const { cx, cy, idx } = this.toChunkCoords(gx, gy);
     const chunk = this.chunks.get(this.chunkKey(cx, cy));
@@ -347,6 +385,17 @@ class ChunkWorld {
       }
     }
     return true;
+  }
+
+  /** A relic counts while it is held: in Kingdom it must lie in the zone of one of your towns. */
+  relicHeld(r) {
+    return this.mode !== "kingdom" || this.isOwnLand(r.gx, r.gy, "player");
+  }
+
+  relicsHeld() {
+    let n = 0;
+    for (const r of this.relics) if (this.relicHeld(r)) n++;
+    return n;
   }
 
   isOwnLand(gx, gy, side = "player") {
@@ -464,6 +513,7 @@ class ChunkWorld {
   revealCell(gx, gy) {
     if (!this.firstMoveDone) {
       this.firstMoveDone = true;
+      this.firstClick = { gx, gy };
       this.ensureNeighborhood(gx, gy, { gx, gy });
     } else {
       this.ensureNeighborhood(gx, gy);
@@ -510,6 +560,7 @@ class ChunkWorld {
       if (--chunk.safeLeft === 0) this.solveChunk(chunk);
       this.revealedLog.push(cxCoord, cyCoord);
       const adj = this.countAdjacentMines(cxCoord, cyCoord);
+      if (this.goal && adj === this.goal) this.relics.push({ gx: cxCoord, gy: cyCoord });
 
       if (adj === 0) {
         for (let dy = -1; dy <= 1; dy++) {
@@ -1086,10 +1137,17 @@ class Realm {
       return Math.floor((tickNo * CONFIG.TICK_MS) / period) > Math.floor(((tickNo - 1) * CONFIG.TICK_MS) / period);
     };
 
-    // 4. Upkeep (idle decay).
+    // 4. Upkeep (idle decay). Towns in a fully cleared chunk where every town is
+    // yours are at peace and pay nothing.
     if (every(CONFIG.UPKEEP_EVERY_SEC)) {
+      const held = new Map(); // chunk key -> all towns there are green
+      for (const c of this.settlements()) {
+        const k = `${c.cx},${c.cy}`;
+        held.set(k, (held.get(k) ?? true) && c.owner === "player");
+      }
       for (const c of towns) {
         if (!CONFIG.UPKEEP_SIDES.includes(c.owner) || c.units <= 1) continue;
+        if (this.world.chunkStatus(c.cx, c.cy) !== "open" && held.get(`${c.cx},${c.cy}`)) continue;
         c.units -= 1;
         events.push({ kind: "upkeep", side: c.owner, town: c.id });
       }
@@ -1639,8 +1697,9 @@ class BoardRenderer {
     }
 
     const kingdom = world.mode === "kingdom";
+    if (this.showSeams) this.renderProvinceLabels(minGx, maxGx, minGy, maxGy, tilePx);
     if (kingdom && this.showRoads) this.renderRoads(minGx, maxGx, minGy, maxGy, tilePx);
-    if (kingdom) this.renderChunkBorders(minGx, maxGx, minGy, maxGy, tilePx);
+    if (kingdom || (this.assistTarget && this.assistTarget())) this.renderChunkBorders(minGx, maxGx, minGy, maxGy, tilePx);
 
     for (let i = 0; i < glyphs.length; i += 3) {
       const kind = glyphs[i];
@@ -1676,6 +1735,7 @@ class BoardRenderer {
     }
 
     if (kingdom) this.renderVertices(minGx, maxGx, minGy, maxGy, tilePx);
+    if (world.relics.length) this.renderRelics(minGx, maxGx, minGy, maxGy, tilePx);
     if (lairs.length) {
       // Active lairs: pulsing amber halo until their chunk is cleared.
       const pulse = 0.5 + 0.5 * Math.sin(now / 260);
@@ -1689,6 +1749,8 @@ class BoardRenderer {
       }
       ctx.restore();
     }
+    // Lair labels go on top of everything on the board so they stay readable.
+    if (kingdom) this.renderChunkBorders(minGx, maxGx, minGy, maxGy, tilePx, true);
     this.renderPopups(now, tilePx);
     this.renderTrail(now);
   }
@@ -1699,7 +1761,7 @@ class BoardRenderer {
    *  - red: a chunk that must be cleared — active lairs (live rules) or a hit that is
    *    festering (chunk rules) — labelled with the safe cells still to open.
    */
-  renderChunkBorders(minGx, maxGx, minGy, maxGy, tilePx) {
+  renderChunkBorders(minGx, maxGx, minGy, maxGy, tilePx, labelsOnly = false) {
     const { ctx, camX, camY, width, height, world } = this;
     const size = CONFIG.CHUNK_SIZE;
     const toX = (gx) => (gx - camX) * tilePx + width / 2;
@@ -1721,13 +1783,20 @@ class BoardRenderer {
     const w = Math.max(1, Math.min(1.75, tilePx * 0.05));
     ctx.save();
 
-    if (this.heartStatus) {
+    if (this.heartStatus && !labelsOnly && world.mode === "kingdom") {
       for (const [cx, cy] of CONFIG.HEARTLAND) {
         const st = this.heartStatus(cx, cy);
         const color =
           st === "clean" ? "rgba(63, 185, 80, 0.38)" : st === "tainted" ? "rgba(210, 153, 34, 0.5)" : "rgba(139, 148, 158, 0.28)";
         outline(cx, cy, 3, color, w, st === "open" ? [6, 6] : []);
       }
+    }
+
+    const assist = this.assistTarget && this.assistTarget();
+    if (assist && !labelsOnly) {
+      ctx.lineDashOffset = -performance.now() / 60; // marching ants while the solver works
+      outline(assist.cx, assist.cy, 2, "rgba(56, 189, 248, 0.7)", w + 0.5, [5, 5]);
+      ctx.lineDashOffset = 0;
     }
 
     const cx0 = Math.floor(minGx / size);
@@ -1739,18 +1808,16 @@ class BoardRenderer {
     ctx.textBaseline = "top";
     for (let cy = cy0; cy <= cy1; cy++) {
       for (let cx = cx0; cx <= cx1; cx++) {
+        if (!this.mustClear(cx, cy)) continue;
         const chunk = world.chunks.get(`${cx},${cy}`);
-        if (!chunk || chunk.disabled) continue;
-        const mustClear = world.rules === "live" ? chunk.craters.length > 0 : chunk.tainted;
-        if (!mustClear) continue;
         const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 400);
-        outline(cx, cy, 1, `rgba(248, 81, 73, ${0.35 + 0.2 * pulse})`, w, []);
-        if (tilePx >= 10) {
-          const label = `☠ ${chunk.safeLeft} left`;
+        if (!labelsOnly) outline(cx, cy, 1, `rgba(248, 81, 73, ${0.35 + 0.2 * pulse})`, w, []);
+        if (labelsOnly && tilePx >= 10) {
+          const label = `☠ ${provinceName(cx, cy)} · ${chunk.safeLeft} left`;
           const x = toX(cx * size) + 8;
           const y = toY(cy * size) + 6;
           const tw = ctx.measureText(label).width;
-          ctx.fillStyle = "rgba(13, 17, 23, 0.6)";
+          ctx.fillStyle = "rgba(13, 17, 23, 0.88)"; // solid enough to read over numbers
           ctx.beginPath();
           ctx.roundRect(x - 4, y - 2, tw + 8, Math.max(13, tilePx * 0.32) + 4, 5);
           ctx.fill();
@@ -1758,6 +1825,54 @@ class BoardRenderer {
           ctx.fillText(label, x, y);
         }
       }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // A province that must be cleared: active lairs (live rules) or a festering hit (chunk rules).
+  mustClear(cx, cy) {
+    const { world } = this;
+    if (world.mode !== "kingdom") return false;
+    const chunk = world.chunks.get(`${cx},${cy}`);
+    if (!chunk || chunk.disabled) return false;
+    return world.rules === "live" ? chunk.craters.length > 0 : chunk.tainted;
+  }
+
+  // Seams view: each province's name in its top-left corner (lair provinces carry it in their red label).
+  renderProvinceLabels(minGx, maxGx, minGy, maxGy, tilePx) {
+    const { ctx, camX, camY, width, height } = this;
+    const size = CONFIG.CHUNK_SIZE;
+    ctx.save();
+    ctx.font = `600 ${Math.max(10, Math.floor(tilePx * 0.34))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "rgba(56, 189, 248, 0.6)";
+    for (let cy = Math.floor(minGy / size); cy <= Math.floor(maxGy / size); cy++) {
+      for (let cx = Math.floor(minGx / size); cx <= Math.floor(maxGx / size); cx++) {
+        if (this.mustClear(cx, cy)) continue;
+        ctx.fillText(provinceName(cx, cy), (cx * size - camX) * tilePx + width / 2 + 4, (cy * size - camY) * tilePx + height / 2 + 3);
+      }
+    }
+    ctx.restore();
+  }
+
+  // Relics (goal digits opened): thin dotted gold ring, denser and brighter while held.
+  renderRelics(minGx, maxGx, minGy, maxGy, tilePx) {
+    const { ctx, camX, camY, width, height, world } = this;
+    ctx.save();
+    ctx.lineWidth = Math.max(1, tilePx * 0.035);
+    ctx.lineCap = "round";
+    const dot = Math.max(0.5, tilePx * 0.01);
+    for (const r of world.relics) {
+      if (r.gx < minGx || r.gx > maxGx || r.gy < minGy || r.gy > maxGy) continue;
+      const held = world.relicHeld(r);
+      // Thin dotted ring: brighter and denser while held, faint and sparse while not.
+      ctx.strokeStyle = held ? "rgba(255, 215, 90, 0.85)" : "rgba(255, 215, 90, 0.4)";
+      ctx.setLineDash(held ? [dot, Math.max(2, tilePx * 0.08)] : [dot, Math.max(3, tilePx * 0.16)]);
+      ctx.beginPath();
+      ctx.arc((r.gx + 0.5 - camX) * tilePx + width / 2, (r.gy + 0.5 - camY) * tilePx + height / 2, tilePx * 0.44, 0, Math.PI * 2);
+      ctx.stroke();
     }
     ctx.setLineDash([]);
     ctx.restore();
@@ -1937,7 +2052,10 @@ class InputController {
     this.onStateChange = onStateChange;
     this.onTap = onTap; // (worldX, worldY) float coords; fired for a click without drag on open ground
     this.onClaim = null; // (result) after a successful claim
+    this.act = null; // (event) applies and logs a world change (set by GameApp)
     this.isFrozen = () => false; // paused: only panning/zooming is allowed
+    this.isTargeting = () => false; // solver armed: a tap picks a province instead of revealing
+    this.onTarget = null; // (cell) the tapped cell while targeting
     this.downX = 0;
     this.downY = 0;
     this.dragged = false;
@@ -1963,8 +2081,8 @@ class InputController {
     canvas.addEventListener("pointermove", (e) => this.handlePointerMove(e));
     canvas.addEventListener("pointerup", (e) => this.endGesture(e));
     canvas.addEventListener("pointercancel", (e) => this.endGesture(e));
-    canvas.addEventListener("pointerleave", () => {
-      if (this.activePointerId === null) this.renderer.hoverCell = null;
+    canvas.addEventListener("pointerleave", (e) => {
+      if (this.activePointerId === null && e.pointerType === "mouse") this.renderer.hoverCell = null;
     });
     canvas.addEventListener("wheel", (e) => this.handleWheel(e), { passive: false });
   }
@@ -1978,8 +2096,9 @@ class InputController {
     this.downY = e.clientY;
     this.dragged = false;
     const cell = this.renderer.screenToWorld(e.clientX, e.clientY);
+    this.renderer.hoverCell = cell; // touch has no hover: the last tapped cell shows in the HUD
     const state = this.world.getCellState(cell.gx, cell.gy);
-    const panButton = e.button === 1 || e.button === 2 || this.spacePressed || this.isFrozen();
+    const panButton = e.button === 1 || e.button === 2 || this.spacePressed || this.isFrozen() || this.isTargeting();
     if (!panButton && state.claimable) {
       // Claim gesture: tap a claimable mine, or swipe to claim every one you cross.
       this.gestureMode = "claim";
@@ -1994,7 +2113,7 @@ class InputController {
       this.gestureMode = "swipe";
       this.lastSwipeCell = cell;
       this.renderer.addTrailPoint(e.clientX, e.clientY);
-      this.world.revealCell(cell.gx, cell.gy);
+      this.act(["r", cell.gx, cell.gy]);
       this.onStateChange();
     }
   }
@@ -2017,7 +2136,7 @@ class InputController {
     } else if (this.gestureMode === "swipe") {
       this.renderer.addTrailPoint(e.clientX, e.clientY);
       if (this.lastSwipeCell && (cell.gx !== this.lastSwipeCell.gx || cell.gy !== this.lastSwipeCell.gy)) {
-        this.world.revealLine(this.lastSwipeCell.gx, this.lastSwipeCell.gy, cell.gx, cell.gy);
+        this.act(["l", this.lastSwipeCell.gx, this.lastSwipeCell.gy, cell.gx, cell.gy]);
         this.lastSwipeCell = cell;
         this.onStateChange();
       }
@@ -2026,14 +2145,16 @@ class InputController {
     this.lastScreenY = e.clientY;
   }
   claim(gx, gy) {
-    const result = this.world.claimMine(gx, gy);
+    const result = this.act(["c", gx, gy]);
     if (!result) return;
     this.renderer.addPopup(gx, gy, `+${result.value}`);
     if (this.onClaim) this.onClaim(result);
   }
   endGesture(e) {
     if (e.pointerId !== this.activePointerId) return;
-    if (e.type === "pointerup" && this.gestureMode === "pan" && !this.dragged && e.button === 0 && !this.isFrozen()) {
+    if (e.type === "pointerup" && this.gestureMode === "pan" && !this.dragged && e.button === 0 && this.isTargeting()) {
+      if (this.onTarget) this.onTarget(this.renderer.screenToWorld(e.clientX, e.clientY));
+    } else if (e.type === "pointerup" && this.gestureMode === "pan" && !this.dragged && e.button === 0 && !this.isFrozen()) {
       const r = this.renderer;
       const tilePx = CONFIG.BASE_TILE * r.zoom;
       this.onTap((e.clientX - r.width / 2) / tilePx + r.camX, (e.clientY - r.height / 2) / tilePx + r.camY);
@@ -2072,14 +2193,26 @@ class GameApp {
       resourcesStat: document.getElementById("resourcesStat"),
       townsStat: document.getElementById("townsStat"),
       armyStat: document.getElementById("armyStat"),
+      enemyStat: document.getElementById("enemyStat"),
+      lairsStat: document.getElementById("lairsStat"),
+      lairsBox: document.getElementById("lairsBox"),
       heartStat: document.getElementById("heartStat"),
       fallen: document.getElementById("fallen"),
       fallenStats: document.getElementById("fallenStats"),
       replayBtn: document.getElementById("replayBtn"),
       fallenNewBtn: document.getElementById("fallenNewBtn"),
       pauseBtn: document.getElementById("pauseBtn"),
+      assistBtn: document.getElementById("assistBtn"),
       clockStat: document.getElementById("clockStat"),
       resourcesBox: document.getElementById("resourcesBox"),
+      goalSelect: document.getElementById("goalSelect"),
+      relicsBox: document.getElementById("relicsBox"),
+      relicsStat: document.getElementById("relicsStat"),
+      victoryModal: document.getElementById("victoryModal"),
+      victoryTitle: document.getElementById("victoryTitle"),
+      victoryStats: document.getElementById("victoryStats"),
+      victoryReplay: document.getElementById("victoryReplay"),
+      victoryNew: document.getElementById("victoryNew"),
       toastText: document.getElementById("toastText"),
       seamsBtn: document.getElementById("seamsBtn"),
       centerBtn: document.getElementById("centerBtn"),
@@ -2099,6 +2232,7 @@ class GameApp {
       clearedStat: document.getElementById("clearedStat"),
       chunksStat: document.getElementById("chunksStat"),
       zoomStat: document.getElementById("zoomStat"),
+      cellStat: document.getElementById("cellStat"),
       densityStat: document.getElementById("densityStat"),
       seedStat: document.getElementById("seedStat"),
       clustersStat: document.getElementById("clustersStat"),
@@ -2108,13 +2242,19 @@ class GameApp {
     this.lastDensityText = "";
     this.lastHits = 0;
     this.toastTimer = null;
+    // URL: ?seed=3834&mode=kingdom&rules=live&density=intermediate&ramp=normal&start=0_0
+    const url = this.readUrl();
     this.world = new ChunkWorld(
       parseFloat(this.ui.densitySelect.value),
-      randomSeed(),
+      url.seed ?? randomSeed(),
       this.selectedRamp(),
       this.ui.modeSelect.value,
-      this.ui.rulesSelect.value
+      this.ui.rulesSelect.value,
+      parseInt(this.ui.goalSelect.value, 10)
     );
+    this.won = false; // goal reached once (stays won while playing on)
+    this.lastRelics = 0;
+    this.urlStart = url.start; // autostart: first click applied once the app is ready
     document.body.dataset.mode = this.world.mode;
     this.realm = new Realm(this.world);
     this.tickNo = 0;
@@ -2136,8 +2276,9 @@ class GameApp {
       () => this.syncHUD(),
       (wx, wy) => this.handleTap(wx, wy)
     );
+    this.input.act = (ev) => this.act(ev);
     this.input.onClaim = (result) => {
-      for (const { id, units } of this.realm.reinforceFromHarvest(result.harvested)) {
+      for (const { id, units } of result.gains) {
         const town = this.realm.get(id);
         this.renderer.addPopup(town.gx, town.gy, `+${units}⚑`);
       }
@@ -2148,7 +2289,9 @@ class GameApp {
     });
     window.addEventListener("resize", () => this.renderer.resize());
     this.renderer.resize();
+    this.newLog();
     this.syncHUD();
+    this.applyStart(); // ?start=x_y from the URL
     requestAnimationFrame((now) => this.loop(now));
   }
   bindUI() {
@@ -2195,7 +2338,22 @@ class GameApp {
     });
     this.ui.pauseBtn.addEventListener("click", () => this.setPaused(!this.paused));
     this.input.isFrozen = () => this.paused && this.world.mode === "kingdom";
+    this.assist = null; // { cx, cy, queue, lastX, lastY } while the solver works a province
+    this.assistArmed = false;
+    this.assistAccum = 0;
+    this.input.isTargeting = () => this.assistArmed;
+    this.input.onTarget = (cell) => this.startAssist(cell);
+    this.renderer.assistTarget = () => this.assist;
+    this.ui.assistBtn.addEventListener("click", () => {
+      if (this.assist || this.assistArmed) this.stopAssist(this.assist ? "🧭 Solver stopped" : null);
+      else this.armAssist(true);
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.assistArmed) this.armAssist(false);
+    });
     this.ui.replayBtn.addEventListener("click", () => this.openNewWorld(true));
+    this.ui.victoryReplay.addEventListener("click", () => this.openNewWorld(true));
+    this.ui.victoryNew.addEventListener("click", () => this.openNewWorld(false));
     this.ui.fallenNewBtn.addEventListener("click", () => this.openNewWorld(false));
   }
   openModal(el) {
@@ -2218,6 +2376,7 @@ class GameApp {
     const w = this.world;
     this.ui.modeSelect.value = w.mode;
     this.ui.rulesSelect.value = w.rules;
+    this.ui.goalSelect.value = String(w.goal);
     this.ui.densitySelect.value = String(w.density);
     const ramp = Object.keys(CONFIG.DENSITY_RAMPS).find((k) => CONFIG.DENSITY_RAMPS[k] === w.ramp);
     if (ramp) this.ui.rampSelect.value = ramp;
@@ -2242,11 +2401,14 @@ class GameApp {
     this.resetGame(parseFloat(this.ui.densitySelect.value), seed);
   }
 
+  // Copies a link that reproduces this world (seed, settings and first click).
   copySeed() {
-    const seed = formatSeed(this.world.seed);
-    const done = () => this.flashToast(`📋 Seed ${seed} copied`, "success", 1600);
+    const seed = this.world.seed.toString(36).toUpperCase();
+    this.writeUrl();
+    const link = location.href;
+    const done = () => this.flashToast(`📋 Link to seed ${seed} copied`, "success", 1800);
     if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(seed).then(done, () => this.flashToast(`Seed: ${seed}`, "success", 3000));
+      navigator.clipboard.writeText(link).then(done, () => this.flashToast(`Seed: ${seed}`, "success", 3000));
     } else {
       this.flashToast(`Seed: ${seed}`, "success", 3000);
     }
@@ -2268,8 +2430,64 @@ class GameApp {
     if (paused) this.renderer.selected = null;
   }
 
+  /** Reads world settings from the URL into the New world controls; returns { seed, start }. */
+  readUrl() {
+    const q = new URLSearchParams(location.search);
+    const pick = (sel, val, allowed) => {
+      if (val && allowed.includes(val)) sel.value = val;
+    };
+    pick(this.ui.modeSelect, q.get("mode"), ["classic", "kingdom"]);
+    pick(this.ui.rulesSelect, q.get("rules"), ["live", "chunks"]);
+    pick(this.ui.goalSelect, q.get("goal"), ["6", "7", "8"]);
+    pick(this.ui.rampSelect, q.get("ramp"), Object.keys(CONFIG.DENSITY_RAMPS));
+    const dens = { intermediate: "0.15625", expert: "0.20625" }[q.get("density")];
+    if (dens) this.ui.densitySelect.value = dens;
+    let seed;
+    const sq = q.get("seed");
+    if (sq && /^[0-9a-z]{1,7}$/i.test(sq) && parseInt(sq, 36) <= 0xffffffff) seed = parseInt(sq, 36) >>> 0;
+    let start = null;
+    const m = /^(-?\d+)_(-?\d+)$/.exec(q.get("start") || "");
+    if (m) start = { gx: parseInt(m[1], 10), gy: parseInt(m[2], 10) };
+    return { seed, start };
+  }
+
+  /** Mirrors the current world (and, once made, its first click) into the address bar. */
+  writeUrl() {
+    const w = this.world;
+    const q = new URLSearchParams();
+    q.set("seed", w.seed.toString(36).toUpperCase());
+    q.set("mode", w.mode);
+    if (w.mode === "kingdom") q.set("rules", w.rules);
+    q.set("density", w.density === 0.20625 ? "expert" : "intermediate");
+    q.set("ramp", Object.keys(CONFIG.DENSITY_RAMPS).find((k) => CONFIG.DENSITY_RAMPS[k] === w.ramp) || "normal");
+    if (w.goal) q.set("goal", String(w.goal));
+    if (w.firstClick) q.set("start", `${w.firstClick.gx}_${w.firstClick.gy}`);
+    const next = `?${q.toString()}`;
+    if (next !== location.search) history.replaceState(null, "", next);
+  }
+
+  /** Applies a pending autostart: centres on the cell and makes it the first click. */
+  applyStart() {
+    const s = this.urlStart;
+    this.urlStart = null;
+    if (!s || this.world.firstMoveDone) return;
+    this.renderer.camX = s.gx + 0.5;
+    this.renderer.camY = s.gy + 0.5;
+    this.act(["r", s.gx, s.gy]);
+    this.syncHUD();
+  }
+
   resetGame(density = this.world.density, seed = randomSeed()) {
-    this.world.reset(density, seed, this.selectedRamp(), this.ui.modeSelect.value, this.ui.rulesSelect.value);
+    this.world.reset(
+      density,
+      seed,
+      this.selectedRamp(),
+      this.ui.modeSelect.value,
+      this.ui.rulesSelect.value,
+      parseInt(this.ui.goalSelect.value, 10)
+    );
+    this.won = false;
+    this.lastRelics = 0;
     this.renderer.selected = null;
     this.fallen = false;
     this.ui.fallen.classList.remove("show");
@@ -2284,9 +2502,14 @@ class GameApp {
     this.lastHits = 0;
     clearTimeout(this.toastTimer);
     this.ui.toast.classList.remove("show");
+    this.armyHistory = [];
+    this.stopAssist(null);
+    this.newLog();
     this.syncHUD();
   }
   syncHUD() {
+    this.writeUrl();
+    this.syncRelics();
     this.ui.clearedStat.textContent = this.world.clearedCount;
     this.ui.chunksStat.textContent = this.world.chunks.size;
     this.ui.zoomStat.textContent = `${Math.round(this.renderer.zoom * 100)}%`;
@@ -2302,7 +2525,19 @@ class GameApp {
       } else if (v.owner === "enemy") enemy++;
     }
     this.ui.townsStat.innerHTML = `<span class="own">${mine}</span>·<span class="foe">${enemy}</span>`;
-    this.ui.armyStat.textContent = army;
+    let foes = 0;
+    for (const v of this.realm.settlements()) if (v.owner === "enemy") foes += v.units;
+    // Trend over the last 15 s (5 ticks): sampled per tick in runTick.
+    const h = this.armyHistory || [];
+    const old = h.length ? h[0] : null;
+    const trend = (now, then) => {
+      if (then === null || then === undefined || now === then) return "";
+      const d = now - then;
+      return ` <small class="${d > 0 ? "up" : "down"}">${d > 0 ? "▲" : "▼"}${Math.abs(d)}</small>`;
+    };
+    this.ui.armyStat.innerHTML = `${army}${trend(army, old && old.army)}`;
+    this.ui.enemyStat.innerHTML = `${foes}${trend(foes, old && old.foes)}`;
+    this.syncLairs();
     this.syncClock();
     this.ui.heartStat.innerHTML = CONFIG.HEARTLAND.map(([cx, cy]) => {
       const st = this.heartlandStatus(cx, cy);
@@ -2311,10 +2546,12 @@ class GameApp {
     this.ui.hitsStat.textContent = this.world.hits;
     this.ui.hitsStat.classList.toggle("danger", this.world.hits > 0);
     this.ui.solvedStat.textContent = this.world.solvedChunks;
-    this.ui.resourcesStat.textContent = this.world.claimedTotal;
+    this.ui.resourcesStat.textContent = this.world.balance;
     const parts = [];
     for (let d = 1; d <= 8; d++) if (this.world.resources[d]) parts.push(`${d}s ×${this.world.resources[d]}`);
-    this.ui.resourcesBox.title = `Resources harvested from numbers${parts.length ? ": " + parts.join(", ") : ""}`;
+    this.ui.resourcesBox.title =
+      `Resources: ${this.world.claimedTotal} harvested${parts.length ? " (" + parts.join(", ") + ")" : ""}` +
+      `, ${this.world.spent} spent on the solver`;
     if (this.world.hits > this.lastHits) this.flashToast("💥 Mine hit — keep going!", "danger");
     this.lastHits = this.world.hits;
   }
@@ -2328,11 +2565,162 @@ class GameApp {
     this.toastTimer = setTimeout(() => toast.classList.remove("show"), ms);
   }
   // One kingdom tick: towns act on their own; show what happened.
+  // Applies what the reveals since the last update caused: pockets, towns, raids, solved chunks.
+  // Logged as "u" when there was anything to do, so reruns process at the same moments.
+  processUpdate() {
+    const w = this.world;
+    if (!w.revealedLog.length && !w.hitLog.length && !w.solvedLog.length) return;
+    this.log.events.push(["u"]);
+    const log = w.drainRevealed();
+    // Classic mode has no settlements/roads/clusters; the logs are just discarded.
+    if (w.mode === "kingdom") {
+      if (this.realm.update(log)) this.syncHUD();
+      this.processHits(); // after the realm update, so a town founded by the same reveal counts
+    } else {
+      w.drainHits();
+      if (log.length && w.goal) this.syncHUD(); // relic toasts / victory in Classic
+    }
+    // After the road graph, so settlements founded by the clearing reveal get settled too.
+    this.processSolved();
+  }
+
+  // ---- Action log (game.log): every world change in order, for exact reruns (game.replay) ----
+  // Events: ["r", x, y, tag] tap reveal · ["l", x0, y0, x1, y1, tags] swipe segment · ["c", x, y] claim ·
+  // (tags, see clickTag: s first click · d deducible · g guess · b blind · m provable mine)
+  // ["A", "S1E1"] solver asked to sweep a province · ["a", x, y, fee] solver click ·
+  // ["k", town] attack · ["m", from, to] move ·
+  // ["u"] reveal processing (towns, raids) · ["t"] kingdom tick (3 s).
+  newLog() {
+    const w = this.world;
+    this.log = {
+      v: 1,
+      seed: w.seed.toString(36).toUpperCase(),
+      mode: w.mode,
+      rules: w.rules,
+      density: w.density,
+      ramp: this.ui.rampSelect.value,
+      goal: w.goal,
+      events: []
+    };
+  }
+
+  // Applies one world-changing action and logs it. Returns the action's result (null if nothing happened).
+  act(ev) {
+    const w = this.world;
+    let out = true;
+    switch (ev[0]) {
+      case "r":
+        // Live taps get a tag: how the click looked from what was visible (reruns keep theirs).
+        if (ev.length === 3) ev.push(this.clickTag(ev[1], ev[2]));
+        w.revealCell(ev[1], ev[2]);
+        break;
+      case "l": {
+        // A swipe segment: one tag per closed cell it opened, in order ("" if it opened none).
+        const tagging = ev.length === 5;
+        let tags = "";
+        walkLine(ev[1], ev[2], ev[3], ev[4], (x, y) => {
+          if (tagging && !w.getCellState(x, y).revealed) tags += this.clickTag(x, y);
+          w.revealCell(x, y);
+        });
+        if (tagging) ev.push(tags);
+        break;
+      }
+      case "a":
+        w.spent += ev[3] || 0;
+        w.revealCell(ev[1], ev[2]);
+        break;
+      case "c":
+        out = w.claimMine(ev[1], ev[2]);
+        if (out) out.gains = this.realm.reinforceFromHarvest(out.harvested);
+        break;
+      case "k":
+        out = this.realm.attack(ev[1]);
+        if (out && out.captured) {
+          const v = this.realm.get(ev[1]);
+          out.purified = this.realm.chunkSecured(v.cx, v.cy) && w.purifyChunk(v.cx, v.cy);
+        }
+        break;
+      case "m":
+        out = this.realm.move(ev[1], ev[2]);
+        break;
+      case "A": // the player asked the solver to sweep this province: a marker, changes nothing
+        break;
+      default:
+        return null;
+    }
+    if (!out) return null;
+    this.log.events.push(ev);
+    return out;
+  }
+
+  // "s" first click · "d" deducible · "g" guess next to numbers · "b" blind · "m" a provable mine.
+  clickTag(x, y) {
+    if (!this.world.firstMoveDone) return "s";
+    return classifyCell(this.assistView(), x, y, CONFIG.CHUNK_SIZE);
+  }
+
+  /** Downloads game.log as a JSON file (call from the browser console: game.exportLog()). */
+  exportLog() {
+    const text = JSON.stringify(this.log);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    a.download = `infinite-mines-${this.log.seed}-${this.log.events.length}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    return `${this.log.events.length} events, ${text.length} bytes`;
+  }
+
+  /**
+   * Reruns a log (object or JSON text) from scratch: same world, same actions, same
+   * processing moments, so towns, raids and battles come out the same. Kingdom ends paused.
+   */
+  replay(log) {
+    if (typeof log === "string") log = JSON.parse(log);
+    this.stopAssist(null);
+    this.closeModal();
+    this.ui.modeSelect.value = log.mode;
+    this.ui.rulesSelect.value = log.rules;
+    this.ui.rampSelect.value = log.ramp;
+    this.ui.goalSelect.value = String(log.goal);
+    this.ui.densitySelect.value = String(log.density);
+    this.resetGame(log.density, parseInt(log.seed, 36) >>> 0);
+    let diverged = -1;
+    log.events.forEach((ev, i) => {
+      const before = this.log.events.length;
+      if (ev[0] === "u") this.processUpdate();
+      else if (ev[0] === "t") this.runTick();
+      else this.act(ev);
+      if (diverged < 0 && JSON.stringify(this.log.events.slice(before)) !== JSON.stringify([ev])) diverged = i;
+    });
+    this.processUpdate();
+    this.elapsedMs = this.tickNo * CONFIG.TICK_MS;
+    this.tickAccum = 0;
+    const first = this.world.firstClick;
+    if (first) {
+      this.renderer.camX = first.gx + 0.5;
+      this.renderer.camY = first.gy + 0.5;
+    }
+    if (this.world.mode === "kingdom" && !this.fallen) this.setPaused(true);
+    this.syncHUD();
+    this.syncClock();
+    return diverged < 0 ? `replayed ${log.events.length} events, identical` : `diverged at event ${diverged}`;
+  }
+
   runTick() {
+    this.log.events.push(["t"]);
     this.tickNo++;
+    // Sample both armies for the 15 s trend in the HUD.
+    let army = 0;
+    let foes = 0;
+    for (const v of this.realm.settlements()) {
+      if (v.owner === "player") army += v.units;
+      else if (v.owner === "enemy") foes += v.units;
+    }
+    this.armyHistory = (this.armyHistory || []).concat({ army, foes }).slice(-Math.round(15000 / CONFIG.TICK_MS));
     const r = this.renderer;
     let lost = 0;
     let won = 0;
+    const lostIn = new Set(); // provinces where towns fell this tick
     for (const ev of this.realm.tick(this.tickNo)) {
       if (ev.kind === "collect") {
         for (const { id, units } of ev.gains) {
@@ -2347,15 +2735,22 @@ class GameApp {
         r.addPopup(town.gx, town.gy, "−1", true);
       } else if (ev.kind === "raid") {
         this.renderer.addPopup(ev.lair.gx, ev.lair.gy, `${ev.lair.bonus}☠`);
-        if (this.showRaid(ev)) lost++;
+        if (this.showRaid(ev)) {
+          lost++;
+          const t = this.realm.get(ev.town);
+          lostIn.add(provinceName(t.cx, t.cy));
+        }
       } else if (ev.kind === "attack") {
         const t = this.realm.get(ev.target);
         r.addPopup(t.gx, t.gy, ev.captured ? `⚔${ev.force}>${ev.defenders}` : `⚔${ev.force}≤${ev.defenders}`);
-        if (ev.captured && ev.side === "enemy") lost++;
+        if (ev.captured && ev.side === "enemy") {
+          lost++;
+          lostIn.add(provinceName(t.cx, t.cy));
+        }
         if (ev.captured && ev.side === "player") won++;
       }
     }
-    if (lost) this.flashToast(`🔥 The enemy took ${lost} of your town${lost === 1 ? "" : "s"}!`, "danger", 2000);
+    if (lost) this.flashToast(`🔥 The enemy took ${lost} of your town${lost === 1 ? "" : "s"} in ${[...lostIn].join(", ")}!`, "danger", 2200);
     else if (won) this.flashToast(`🏰 Your armies took ${won} town${won === 1 ? "" : "s"}`, "success", 1600);
     const sel = r.selected !== null ? this.realm.get(r.selected) : null;
     if (sel && sel.owner !== "player") r.selected = null;
@@ -2406,11 +2801,17 @@ class GameApp {
     const hits = this.world.drainHits();
     if (hits.length === 0 || this.world.mode !== "kingdom" || this.world.rules !== "live") return;
     let lost = 0;
+    const lostIn = new Set();
     for (const h of hits) {
       this.renderer.addPopup(h.gx, h.gy, `${h.bonus}☠`);
-      if (this.showRaid(this.realm.raid(h.gx, h.gy, h.bonus))) lost++;
+      const ev = this.realm.raid(h.gx, h.gy, h.bonus);
+      if (this.showRaid(ev)) {
+        lost++;
+        const t = this.realm.get(ev.town);
+        lostIn.add(provinceName(t.cx, t.cy));
+      }
     }
-    if (lost) this.flashToast(`🔥 A raid took ${lost === 1 ? "a town" : lost + " towns"}!`, "danger", 2200);
+    if (lost) this.flashToast(`🔥 A raid took ${lost === 1 ? "a town" : lost + " towns"} in ${[...lostIn].join(", ")}!`, "danger", 2200);
     const sel = this.renderer.selected !== null ? this.realm.get(this.renderer.selected) : null;
     if (sel && sel.owner !== "player") this.renderer.selected = null;
     this.checkFall();
@@ -2419,6 +2820,99 @@ class GameApp {
 
   // Click on open ground: attack an enemy settlement with every road-connected
   // garrison, or select one of yours and click a road neighbour to move units.
+  // ---- Solver assist: deduction-only sweeping of one province ----
+  armAssist(on) {
+    this.assistArmed = on;
+    document.body.classList.toggle("assist-arming", on);
+    this.syncAssistBtn();
+  }
+
+  syncAssistBtn() {
+    const on = this.assistArmed || !!this.assist;
+    this.ui.assistBtn.classList.toggle("active", on);
+    this.ui.assistBtn.setAttribute("aria-pressed", String(on));
+  }
+
+  startAssist(cell) {
+    this.armAssist(false);
+    if (!this.world.firstMoveDone) {
+      this.flashToast("Open a cell first — the solver needs numbers to read", "warn", 2000);
+      return;
+    }
+    if (this.world.mode === "kingdom" && this.world.balance < CONFIG.ASSIST_FEE) {
+      this.flashToast(`🧭 The solver costs ${CONFIG.ASSIST_FEE} resources per click — claim some mines first`, "warn", 2400);
+      return;
+    }
+    const size = CONFIG.CHUNK_SIZE;
+    const cx = Math.floor(cell.gx / size);
+    const cy = Math.floor(cell.gy / size);
+    this.assist = { cx, cy, queue: [], lastX: cell.gx, lastY: cell.gy };
+    this.act(["A", provinceName(cx, cy)]);
+    this.assistAccum = CONFIG.ASSIST_STEP_MS; // first step right away
+    this.syncAssistBtn();
+    this.flashToast(`🧭 Solver sweeping ${provinceName(cx, cy)}`, "success", 1600);
+  }
+
+  stopAssist(message, kind = "warn") {
+    const was = this.assist;
+    this.assist = null;
+    if (this.assistArmed) this.armAssist(false);
+    this.syncAssistBtn();
+    if (was && message) this.flashToast(message, kind, 2400);
+  }
+
+  // What the player can see, and nothing more: hidden mines stay hidden from the solver.
+  assistView() {
+    const w = this.world;
+    return {
+      isOpen: (x, y) => {
+        const s = w.getCellState(x, y);
+        return s.revealed && !s.mine;
+      },
+      number: (x, y) => w.countAdjacentMines(x, y),
+      isKnownMine: (x, y) => {
+        const s = w.getCellState(x, y);
+        return (s.revealed && s.exploded) || (!s.revealed && s.claimed);
+      }
+    };
+  }
+
+  // One paced step: open the proven-safe cell nearest to the last one (zeros flood as usual).
+  assistStep() {
+    const a = this.assist;
+    const closed = ([x, y]) => !this.world.getCellState(x, y).revealed;
+    a.queue = a.queue.filter(closed);
+    if (a.queue.length === 0) a.queue = solveProvince(this.assistView(), a.cx, a.cy, CONFIG.CHUNK_SIZE).safe;
+    const name = provinceName(a.cx, a.cy);
+    if (a.queue.length === 0) {
+      const chunk = this.world.chunks.get(`${a.cx},${a.cy}`);
+      if (chunk && chunk.safeLeft === 0) this.stopAssist(`🧭 ${name} swept clean`, "success");
+      else this.stopAssist(`🧭 ${name}: no safe move left — your call`);
+      return;
+    }
+    let best = 0;
+    let bestD = Infinity;
+    a.queue.forEach(([x, y], i) => {
+      const d = (x - a.lastX) ** 2 + (y - a.lastY) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    const [x, y] = a.queue[best];
+    const fee = this.world.mode === "kingdom" ? CONFIG.ASSIST_FEE : 0;
+    if (this.world.balance < fee) {
+      this.stopAssist(`🧭 ${name}: out of resources (${fee} per click)`);
+      return;
+    }
+    if (fee) this.renderer.addPopup(x, y, `−${fee}`, true);
+    a.queue.splice(best, 1);
+    a.lastX = x;
+    a.lastY = y;
+    this.act(["a", x, y, fee]);
+    this.syncHUD();
+  }
+
   handleTap(wx, wy) {
     if (this.world.mode !== "kingdom" || this.fallen) return;
     const v = this.settlementNear(wx, wy);
@@ -2435,7 +2929,7 @@ class GameApp {
 
     if (v.owner === "enemy") {
       r.selected = null;
-      const result = this.realm.attack(v.id);
+      const result = this.act(["k", v.id]);
       if (!result) {
         this.flashToast("No garrison of yours is on a road to it (each needs 2+ units; 1 stays home)", "warn", 2200);
         return;
@@ -2446,8 +2940,8 @@ class GameApp {
       }
       if (result.captured) {
         r.addPopup(v.gx, v.gy, `${result.force}>${result.defenders}`);
-        if (this.realm.chunkSecured(v.cx, v.cy) && this.world.purifyChunk(v.cx, v.cy)) {
-          this.flashToast(`🏰 Chunk (${v.cx}, ${v.cy}) reconquered — it is clean again`, "success", 2400);
+        if (result.purified) {
+          this.flashToast(`🏰 ${provinceName(v.cx, v.cy)} reconquered — it is clean again`, "success", 2400);
         }
       } else {
         r.addPopup(v.gx, v.gy, `${result.force}≤${result.defenders}`);
@@ -2462,7 +2956,7 @@ class GameApp {
       r.selected = r.selected === v.id ? null : v.id;
       return;
     }
-    const moved = this.realm.move(r.selected, v.id);
+    const moved = this.act(["m", r.selected, v.id]);
     if (moved) {
       r.addPopup(v.gx, v.gy, `+${moved.sent}`);
       r.selected = v.id;
@@ -2521,7 +3015,8 @@ class GameApp {
     const mines = solved.reduce((n, c) => n + c.mines, 0);
     const cleanMines = clean.reduce((n, c) => n + c.mines, 0);
     const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-    const what = solved.length === 1 ? "Chunk cleared" : `${solved.length} chunks cleared`;
+    const names = solved.map((c) => provinceName(c.cx, c.cy));
+    const what = solved.length === 1 ? `${names[0]} cleared` : `${names.slice(0, 3).join(", ")}${solved.length > 3 ? "…" : ""} cleared`;
     if (live) {
       const lairs = solved.reduce((n, c) => n + this.world.chunks.get(`${c.cx},${c.cy}`).craters.length, 0);
       const tail = lairs ? ` · ${plural(lairs, "lair")} silenced` : "";
@@ -2554,6 +3049,66 @@ class GameApp {
     this.ui.fallen.classList.add("show");
   }
 
+  // Relics: HUD counter, a toast for each newly opened one, and the victory check.
+  syncRelics() {
+    const w = this.world;
+    this.ui.relicsBox.style.display = w.goal ? "" : "none";
+    if (!w.goal) return;
+    const held = w.relicsHeld();
+    // Announce new relics only after the realm has absorbed the reveal (towns/zones up to date).
+    if (w.relics.length > this.lastRelics && w.revealedLog.length === 0) {
+      const fresh = w.relics.slice(this.lastRelics);
+      const heldFresh = fresh.filter((r) => w.relicHeld(r)).length;
+      this.flashToast(
+        heldFresh === fresh.length
+          ? `✦ Relic secured — ${held} / ${w.goal}`
+          : `✦ Relic found — hold its land with a town (${held} / ${w.goal} held)`,
+        "success",
+        2400
+      );
+      this.lastRelics = w.relics.length;
+    }
+    this.ui.relicsStat.innerHTML = `${held} / ${w.goal}${this.won ? ' <span class="star">★</span>' : ""}`;
+    this.ui.relicsBox.title = `Relics held / needed (${w.relics.length} found). In Kingdom a relic counts only inside one of your towns' zones.`;
+    if (!this.won && held >= w.goal && !this.fallen && w.revealedLog.length === 0) this.victory();
+  }
+
+  victory() {
+    this.won = true;
+    const w = this.world;
+    const names = { 6: "6 sixes", 7: "7 sevens", 8: "8 eights" };
+    this.ui.victoryTitle.textContent = `Victory — ${names[w.goal]}`;
+    this.ui.victoryStats.innerHTML =
+      `Seed <b>${formatSeed(w.seed)}</b> · time ${this.ui.clockStat.textContent} · cleared ${w.clearedCount} · ` +
+      `hits ${w.hits}` + (w.mode === "kingdom" ? ` · towns ${this.realm.settlements().filter((c) => c.owner === "player").length}` : "");
+    this.renderer.selected = null;
+    this.openModal(this.ui.victoryModal);
+  }
+
+  // Active lairs, the size of the coming wave and how soon it hits.
+  syncLairs() {
+    const lairs = this.world.activeLairs();
+    this.ui.lairsBox.style.display = this.world.mode === "kingdom" && this.world.rules === "live" ? "" : "none";
+    if (lairs.length === 0) {
+      this.ui.lairsStat.textContent = "0";
+      return;
+    }
+    const next = lairs.reduce((n, l) => n + l.bonus + ((l.waves || 0) + 1) * CONFIG.LAIR_GROWTH, 0);
+    const period = CONFIG.LAIR_WAVE_EVERY_SEC;
+    const tickSec = CONFIG.TICK_MS / 1000;
+    const t = this.tickNo * tickSec + this.tickAccum / 1000;
+    const due = (Math.floor((this.tickNo * tickSec) / period) + 1) * period;
+    const text = `${lairs.length} · ☠${next} in ${Math.max(0, Math.ceil(due - t))}s`;
+    if (this.ui.lairsStat.textContent !== text) this.ui.lairsStat.textContent = text;
+  }
+
+  // Address of the cell under the cursor (or last tapped).
+  syncCell() {
+    const c = this.renderer.hoverCell;
+    const text = c ? cellAddress(c.gx, c.gy) : "—";
+    if (text !== this.ui.cellStat.textContent) this.ui.cellStat.textContent = text;
+  }
+
   syncClock() {
     const secs = Math.floor(this.elapsedMs / 1000);
     const text = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
@@ -2577,6 +3132,7 @@ class GameApp {
       this.tickAccum += dt;
       this.elapsedMs += dt;
       this.syncClock();
+      this.syncLairs();
       while (this.tickAccum >= CONFIG.TICK_MS) {
         this.tickAccum -= CONFIG.TICK_MS;
         this.runTick();
@@ -2585,22 +3141,21 @@ class GameApp {
     // Pocket partitioning is throttled: swipes reveal cells many times per second.
     if (now - this.lastPocketUpdate >= CONFIG.POCKET_UPDATE_MS) {
       this.lastPocketUpdate = now;
-      const log = this.world.drainRevealed();
-      // Classic mode has no settlements/roads/clusters; the logs are just discarded.
-      if (this.world.mode === "kingdom") {
-        if (this.realm.update(log)) this.syncHUD();
-        this.processHits(); // after the realm update, so a town founded by the same reveal counts
-      } else {
-        this.world.drainHits();
+      this.processUpdate();
+    }
+    if (this.assist && !this.paused && !this.modal && !this.fallen) {
+      this.assistAccum += dt;
+      if (this.assistAccum >= CONFIG.ASSIST_STEP_MS) {
+        this.assistAccum = 0;
+        this.assistStep();
       }
-      // After the road graph, so settlements founded by the clearing reveal get settled too.
-      this.processSolved();
     }
     this.syncDensity();
+    this.syncCell();
     this.renderer.render(now);
     requestAnimationFrame((t) => this.loop(t));
   }
 }
 const app = new GameApp();
 // Dev-only handle for poking at the game from the console (stripped from builds).
-if (import.meta.env.DEV) window.game = app;
+window.game = app; // console: game.log, game.exportLog(), game.replay(log)

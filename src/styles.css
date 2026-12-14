@@ -190,6 +190,11 @@ body[data-mode="classic"] .dock .kingdom-only { display: none; }
 }
 
 body.paused .paused-badge { display: block; }
+body.paused .assist-badge,
+.assist-badge { display: none; }
+body.assist-arming .assist-badge { display: block; }
+body.assist-arming canvas { cursor: cell; }
+#assistBtn.active { color: var(--accent); border-color: var(--accent); }
 body.paused canvas { cursor: grab; }
 
 .dock-btn:active {
@@ -457,3 +462,20 @@ body[data-mode="classic"] .kingdom-only {
 .fallen-card p { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
 .fallen-card .fallen-stats { color: var(--text); }
 .fallen-actions { display: flex; gap: 10px; justify-content: center; margin-top: 12px; }
+
+.stat-value.own-army { color: #3fb950; }
+.stat-value.foe-army { color: #d29922; }
+.stat-value small { font-size: 11px; font-weight: 700; margin-left: 2px; }
+.stat-value small.up { color: #7ee787; }
+.stat-value small.down { color: #ffa198; }
+.foe-army small.up { color: #ffa198; }   /* enemy growing is bad news */
+.foe-army small.down { color: #7ee787; }
+
+.stat-value.relics { color: #ffd75a; }
+.stat-value .star { color: #ffd75a; }
+.victory-card { border-color: #ffd75a; }
+.victory-card h2 { color: #ffd75a; }
+.victory-sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.victory-stats { font-size: 13px; margin-top: 10px; }
+
+.stat-value.cell-stat { min-width: 76px; font-variant-numeric: tabular-nums; }

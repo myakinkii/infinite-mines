@@ -29,6 +29,10 @@
         <span class="stat-label">Clusters</span>
         <span class="stat-value" id="clustersStat">0</span>
       </div>
+      <div class="stat" id="relicsBox" style="display:none">
+        <span class="stat-label">Relics</span>
+        <span class="stat-value relics" id="relicsStat">0 / 0</span>
+      </div>
       <div class="stat kingdom-only" title="Kingdom clock (starts at your first click; towns act every 3 seconds)">
         <span class="stat-label">Time</span>
         <span class="stat-value" id="clockStat">0:00</span>
@@ -37,11 +41,19 @@
         <span class="stat-label">Towns</span>
         <span class="stat-value" id="townsStat">0·0</span>
       </div>
-      <div class="stat kingdom-only" title="Units in your settlements">
+      <div class="stat kingdom-only" title="Units in your towns (change over the last 15 s)">
         <span class="stat-label">Army</span>
-        <span class="stat-value" id="armyStat">0</span>
+        <span class="stat-value own-army" id="armyStat">0</span>
       </div>
-      <div class="stat kingdom-only" title="The 4 chunks around the origin: grey = not cleared, green = clean, amber = cleared after a hit. All 4 amber = the kingdom falls.">
+      <div class="stat kingdom-only" title="Units in enemy towns (change over the last 15 s)">
+        <span class="stat-label">Enemy</span>
+        <span class="stat-value foe-army" id="enemyStat">0</span>
+      </div>
+      <div class="stat kingdom-only" id="lairsBox" title="Active lairs · size of the next wave (all lairs together) · seconds until it hits">
+        <span class="stat-label">Lairs</span>
+        <span class="stat-value" id="lairsStat">0</span>
+      </div>
+      <div class="stat kingdom-only" title="The 4 heartland provinces around the origin (N1W1 N1E1 / S1W1 S1E1): green = you hold a town there, amber = only enemy towns, grey = no towns yet">
         <span class="stat-label">Heartland</span>
         <span class="stat-value heart" id="heartStat"></span>
       </div>
@@ -56,6 +68,10 @@
       <div class="stat seed-stat" id="seedBox" title="Tap to copy the seed (to replay this world or challenge a friend)">
         <span class="stat-label">Seed</span>
         <span class="stat-value" id="seedStat">—</span>
+      </div>
+      <div class="stat" title="Address of the cell under the cursor (last tapped on touch): province, then column A-H / AA-HH and row 1-16">
+        <span class="stat-label">Cell</span>
+        <span class="stat-value cell-stat" id="cellStat">—</span>
       </div>
       <div class="stat">
         <span class="stat-label">Zoom</span>
@@ -93,6 +109,14 @@
           <select id="rulesSelect" title="Live: towns are yours at once, hits raid the nearest town. Chunks: towns are decided when their chunk is cleared.">
             <option value="live" selected>Live — towns act at once, hits raid</option>
             <option value="chunks">Chunks — decided when a chunk is cleared</option>
+          </select>
+        </label>
+        <label>Goal
+          <select id="goalSelect" title="Hold this many cells showing exactly this digit to win (in Kingdom: inside your towns' zones)">
+            <option value="0" selected>None — endless</option>
+            <option value="6">6 sixes — common</option>
+            <option value="7">7 sevens — epic</option>
+            <option value="8">8 eights — legendary</option>
           </select>
         </label>
         <label>Starting density
@@ -134,6 +158,23 @@
     </div>
   </div>
 
+  <div class="modal" id="victoryModal" role="dialog" aria-modal="true" aria-labelledby="victoryTitle">
+    <div class="modal-card victory-card">
+      <div class="modal-head">
+        <h2 id="victoryTitle">Victory</h2>
+        <button class="modal-close" data-close aria-label="Close">✕</button>
+      </div>
+      <p class="victory-sub">Every relic you need is in your hands. The world goes on — play as long as you like.</p>
+      <p class="victory-stats" id="victoryStats"></p>
+      <div class="modal-actions">
+        <button id="victoryReplay">Replay this seed…</button>
+        <button id="victoryNew">New world…</button>
+        <button data-close class="primary">Continue playing</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="paused-badge assist-badge" id="assistBadge">🧭 Tap a province for the solver</div>
   <div class="paused-badge" id="pausedBadge">Paused — look around, then ▶ to resume</div>
 
   <div class="toast" id="toast">
@@ -144,12 +185,15 @@
     <button id="resetBtn" class="dock-btn" title="New world" aria-label="New world">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
     </button>
-    <button id="centerBtn" class="dock-btn" title="Go to origin" aria-label="Go to origin">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" class="fill"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
-    </button>
     <button id="pauseBtn" class="dock-btn kingdom-only" title="Pause" aria-label="Pause" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-pause"><path d="M9 6v12M15 6v12"/></svg>
       <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-play"><path d="M8 5.5v13l10.5-6.5z" class="fill"/></svg>
+    </button>
+    <button id="assistBtn" class="dock-btn" title="Solver: sweep a province" aria-label="Solver: sweep a province" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
+    </button>
+    <button id="centerBtn" class="dock-btn" title="Go to origin" aria-label="Go to origin">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" class="fill"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
     </button>
     <button id="settingsBtn" class="dock-btn" title="View settings" aria-label="View settings" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.55 1.55M17.15 17.15l1.55 1.55M5.3 18.7l1.55-1.55M17.15 6.85l1.55-1.55"/></svg>
@@ -173,6 +217,9 @@
           <dt>Tap / drag from a closed tile</dt><dd>Reveal (swipe to reveal a whole line)</dd>
           <dt>Drag from an open tile</dt><dd>Pan the board (also right / middle mouse, or hold Space)</dd>
           <dt>Scroll</dt><dd>Zoom</dd>
+          <dt>Goal (optional)</dt><dd>Open cells showing exactly the goal digit: they become relics (gold rings). Win by holding enough of them — in Kingdom only relics inside your towns' zones count (solid ring); you can keep playing after victory</dd>
+          <dt>Addresses</dt><dd>Provinces (16×16 chunks) are named by compass from the origin: S1E1 holds the origin, N1E1 is just north of it, S2W1 two south and one west. Inside a province, columns A–H then AA–HH, rows 1–16 from the top-left: the origin is S1E1 A1. Seams (⚙) shows the province names</dd>
+          <dt>🧭 Solver</dt><dd>Tap it, then a province: it slowly opens every cell there that is provably safe, reading numbers across the border but never clicking outside or guessing. When it stops, the next move is yours. Tap 🧭 again to stop it. In Kingdom each solver click costs 3 resources; in Classic it is free</dd>
           <dt>No flags</dt><dd>Mines are never marked: you keep them in your head</dd>
           <dt class="kingdom-only">❚❚ Pause</dt><dd class="kingdom-only">Freezes the kingdom and the board; you can still pan and zoom</dd>
         </dl>
@@ -187,7 +234,7 @@
           <dt>Tap a green-ringed mine</dt><dd>Claim it: the 2+ numbers around it become units</dd>
           <dt>Every 3 s</dt><dd>Towns collect, gather at the front and attack on their own</dd>
           <dt>Hitting a mine</dt><dd>Raids the nearest town, then the crater sends stronger waves every 15 s until its chunk is cleared</dd>
-          <dt>Upkeep</dt><dd>Green towns lose 1 unit every 15 s: keep sweeping</dd>
+          <dt>Upkeep</dt><dd>Green towns lose 1 unit every 15 s, except in fully cleared chunks where all towns are yours: keep sweeping</dd>
           <dt>The fall</dt><dd>Lose every town in the 4 heartland chunks around the origin and the kingdom falls</dd>
         </dl>
       </section>
