@@ -7,6 +7,7 @@ import { BoardRenderer } from "./renderer.js";
 import { InputController } from "./input.js";
 import { solveProvince, classifyCell } from "./solver.js";
 import { provinceTitle, townName, relicName } from "./names.js";
+import { ProvinceMap, summarizeProvinces, describeProvince } from "./minimap.js";
 
 class GameApp {
   constructor() {
@@ -44,6 +45,13 @@ class GameApp {
       victoryNew: document.getElementById("victoryNew"),
       toastText: document.getElementById("toastText"),
       seamsBtn: document.getElementById("seamsBtn"),
+      mapBtn: document.getElementById("mapBtn"),
+      minimapCanvas: document.getElementById("minimapCanvas"),
+      minimapTip: document.getElementById("minimapTip"),
+      mapView: document.getElementById("mapView"),
+      mapViewBtn: document.getElementById("mapViewBtn"),
+      mapViewCanvas: document.getElementById("mapViewCanvas"),
+      mapViewTip: document.getElementById("mapViewTip"),
       centerBtn: document.getElementById("centerBtn"),
       resetBtn: document.getElementById("resetBtn"),
       helpBtn: document.getElementById("helpBtn"),
@@ -144,6 +152,8 @@ class GameApp {
     this.ui.seedInput.addEventListener("input", () => (this.ui.seedError.textContent = ""));
     this.ui.settingsBtn.addEventListener("click", () => this.openModal(this.ui.settingsModal));
     this.ui.seedBox.addEventListener("click", () => this.copySeed());
+    this.setupMinimap();
+    this.setupMapView();
     this.ui.seamsBtn.addEventListener("click", () => {
       this.renderer.showSeams = !this.renderer.showSeams;
       this.ui.seamsBtn.textContent = `Seams: ${this.renderer.showSeams ? "On" : "Off"}`;
@@ -281,6 +291,7 @@ class GameApp {
     btn.setAttribute("aria-pressed", String(paused));
     document.body.classList.toggle("paused", paused);
     if (paused) this.renderer.selected = null;
+    else this.showMapView(false);
   }
 
   /** Reads world settings from the URL into the New world controls; returns { seed, start }. */
@@ -689,6 +700,184 @@ class GameApp {
 
   // Click on open ground: attack an enemy settlement with every road-connected
   // garrison, or select one of yours and click a road neighbour to move units.
+  // ---- Province map (corner panel) ----
+  setupMinimap() {
+    this.minimap = new ProvinceMap(this.ui.minimapCanvas);
+    this.minimap.resize(220, 220);
+    this.minimapAt = 0;
+    this.showMinimap(window.innerWidth >= 900); // phones get their own map view later
+    this.ui.mapBtn.addEventListener("click", () => this.showMinimap(!this.minimapOn));
+    window.addEventListener("keydown", (e) => {
+      if ((e.key === "m" || e.key === "M") && !this.modal && !(e.target instanceof HTMLInputElement)) this.showMinimap(!this.minimapOn);
+    });
+    const c = this.ui.minimapCanvas;
+    const local = (e) => {
+      const r = c.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    let drag = null;
+    // Click to jump there; drag to pan the main view (the map follows it).
+    c.addEventListener("pointerdown", (e) => {
+      c.setPointerCapture(e.pointerId);
+      drag = { x: e.clientX, y: e.clientY, moved: false };
+    });
+    c.addEventListener("pointermove", (e) => {
+      const [px, py] = local(e);
+      const at = this.minimap.provinceAt(px, py);
+      if (drag) {
+        const dx = e.clientX - drag.x;
+        const dy = e.clientY - drag.y;
+        if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+        if (drag.moved) {
+          const k = CONFIG.CHUNK_SIZE / this.minimap.tile;
+          this.renderer.camX -= dx * k;
+          this.renderer.camY -= dy * k;
+          drag.x = e.clientX;
+          drag.y = e.clientY;
+        }
+      }
+      this.minimap.hover = { cx: at.cx, cy: at.cy };
+      const p = this.minimapSummary && this.minimapSummary.get(`${at.cx},${at.cy}`);
+      this.ui.minimapTip.textContent = describeProvince(p, this.world.seed, at.cx, at.cy);
+      this.ui.minimapTip.classList.add("show");
+      this.minimapAt = 0;
+    });
+    c.addEventListener("pointerup", (e) => {
+      if (drag && !drag.moved) {
+        const [px, py] = local(e);
+        const at = this.minimap.provinceAt(px, py);
+        this.renderer.camX = at.gx;
+        this.renderer.camY = at.gy;
+      }
+      drag = null;
+      this.minimapAt = 0;
+    });
+    c.addEventListener("pointerleave", () => {
+      this.minimap.hover = null;
+      this.ui.minimapTip.classList.remove("show");
+      this.minimapAt = 0;
+    });
+    c.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const t = this.minimap.tile * (e.deltaY < 0 ? 1.15 : 1 / 1.15);
+        this.minimap.tile = Math.min(72, Math.max(8, t));
+        this.minimapAt = 0;
+      },
+      { passive: false }
+    );
+  }
+
+  showMinimap(on) {
+    this.minimapOn = on;
+    document.body.classList.toggle("map-on", on);
+    this.ui.mapBtn.textContent = `Map: ${on ? "On" : "Off"}`;
+    this.ui.mapBtn.classList.toggle("active", on);
+    this.minimapAt = 0;
+  }
+
+  // Redrawn a few times a second (cheap: one pass over chunks, towns and relics).
+  drawMinimap(now) {
+    if (!this.minimapOn || now - this.minimapAt < 150) return;
+    this.minimapAt = now;
+    const r = this.renderer;
+    const tilePx = CONFIG.BASE_TILE * r.zoom;
+    this.minimap.centerX = r.camX;
+    this.minimap.centerY = r.camY;
+    this.minimapSummary = summarizeProvinces(this.world, this.world.mode === "kingdom" ? this.realm : null);
+    this.minimap.draw(this.minimapSummary, this.world.seed, { camX: r.camX, camY: r.camY, viewW: r.width / tilePx, viewH: r.height / tilePx });
+  }
+
+  // ---- Full-screen province map (while paused): its own camera, drag / wheel / pinch ----
+  setupMapView() {
+    this.mapView = new ProvinceMap(this.ui.mapViewCanvas);
+    this.mapViewOn = false;
+    this.ui.mapViewBtn.addEventListener("click", () => this.showMapView(!this.mapViewOn));
+    window.addEventListener("resize", () => this.mapViewOn && this.mapView.resize(window.innerWidth, window.innerHeight));
+    const c = this.ui.mapViewCanvas;
+    const pts = new Map(); // active pointers
+    let moved = false;
+    let pinch = 0;
+    c.addEventListener("pointerdown", (e) => {
+      c.setPointerCapture(e.pointerId);
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      moved = false;
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()];
+        pinch = Math.hypot(a.x - b.x, a.y - b.y);
+      }
+    });
+    c.addEventListener("pointermove", (e) => {
+      const prev = pts.get(e.pointerId);
+      if (!prev) return;
+      const m = this.mapView;
+      if (pts.size === 1) {
+        const dx = e.clientX - prev.x;
+        const dy = e.clientY - prev.y;
+        if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+        m.centerX -= (dx / m.tile) * CONFIG.CHUNK_SIZE;
+        m.centerY -= (dy / m.tile) * CONFIG.CHUNK_SIZE;
+      }
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch > 0) m.tile = Math.min(120, Math.max(10, m.tile * (d / pinch)));
+        pinch = d;
+        moved = true;
+      }
+      this.drawMapView();
+    });
+    const up = (e) => {
+      const was = pts.has(e.pointerId);
+      pts.delete(e.pointerId);
+      if (pts.size < 2) pinch = 0;
+      if (was && !moved && e.type === "pointerup" && pts.size === 0) {
+        // Tap: go there and back to the board (still paused).
+        const at = this.mapView.provinceAt(e.clientX, e.clientY);
+        this.renderer.camX = at.gx;
+        this.renderer.camY = at.gy;
+        this.showMapView(false);
+      }
+    };
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+    c.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const m = this.mapView;
+        m.tile = Math.min(120, Math.max(10, m.tile * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+        this.drawMapView();
+      },
+      { passive: false }
+    );
+  }
+
+  showMapView(on) {
+    if (on && !this.paused) return;
+    this.mapViewOn = on;
+    document.body.classList.toggle("mapview-on", on);
+    this.ui.mapViewBtn.textContent = on ? "▦ Board" : "🗺 Map";
+    if (on) {
+      const m = this.mapView;
+      m.resize(window.innerWidth, window.innerHeight);
+      m.centerX = this.renderer.camX;
+      m.centerY = this.renderer.camY;
+      m.tile = window.innerWidth < 700 ? 44 : 56;
+      this.drawMapView();
+    }
+  }
+
+  drawMapView() {
+    if (!this.mapViewOn) return;
+    const r = this.renderer;
+    const tilePx = CONFIG.BASE_TILE * r.zoom;
+    const summary = summarizeProvinces(this.world, this.world.mode === "kingdom" ? this.realm : null);
+    this.mapView.draw(summary, this.world.seed, { camX: r.camX, camY: r.camY, viewW: r.width / tilePx, viewH: r.height / tilePx });
+  }
+
   // ---- Solver assist: deduction-only sweeping of one province ----
   /**
    * Dock outline: one SVG path around the strip and, when shown, the raised middle that
@@ -1126,6 +1315,11 @@ class GameApp {
     this.syncDensity();
     this.syncCell();
     this.renderer.render(now);
+    this.drawMinimap(now);
+    if (this.mapViewOn && now - (this.mapViewAt || 0) > 250) {
+      this.mapViewAt = now;
+      this.drawMapView();
+    }
     requestAnimationFrame((t) => this.loop(t));
   }
 }

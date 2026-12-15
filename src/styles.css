@@ -521,3 +521,82 @@ body[data-mode="classic"] .kingdom-only {
 .victory-stats { font-size: 13px; margin-top: 10px; }
 
 .stat-value.cell-stat { min-width: 76px; font-variant-numeric: tabular-nums; }
+
+/* Province map (desktop corner panel; the same component can later fill a sheet on phones). */
+.minimap {
+  position: fixed;
+  right: 14px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  width: 220px;
+  height: 220px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: visible;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  display: none;
+  z-index: 9;
+}
+body.map-on .minimap { display: block; }
+.minimap canvas {
+  display: block;
+  border-radius: 13px;
+  cursor: grab;
+  touch-action: none;
+}
+.minimap canvas:active { cursor: grabbing; }
+.minimap-tip {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  max-width: 320px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  display: none;
+}
+.minimap-tip.show { display: block; }
+
+/* Full-screen province map, offered while paused (desktop and phones). */
+.mapview-btn {
+  position: fixed;
+  left: 50%;
+  bottom: calc(176px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  display: none;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-weight: 700;
+  z-index: 16;
+}
+body.paused .mapview-btn { display: block; }
+body.mapview-on .mapview-btn { background: rgba(56, 189, 248, 0.22); border-color: var(--accent); }
+.mapview {
+  position: fixed;
+  inset: 0;
+  display: none;
+  z-index: 8;
+  background: #0d1117;
+}
+body.mapview-on .mapview { display: block; }
+body.mapview-on .minimap { display: none; }
+.mapview canvas { display: block; touch-action: none; cursor: grab; }
+.mapview canvas:active { cursor: grabbing; }
+.mapview-tip {
+  position: absolute;
+  left: 50%;
+  top: 110px;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+body.mapview-on .paused-badge { display: none; }
+body.paused .toast { bottom: calc(224px + env(safe-area-inset-bottom, 0px)); }

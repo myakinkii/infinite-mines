@@ -154,6 +154,7 @@
         <button id="roadsBtn" class="active kingdom-only" title="Toggle the roads between towns">Roads: On</button>
         <button id="clustersBtn" class="kingdom-only" title="Colour each town's zone of influence">Clusters: Off</button>
         <button id="seamsBtn" title="Show every chunk boundary (debug)">Seams: Off</button>
+        <button id="mapBtn" title="Province map in the corner (key M)">Map: On</button>
       </div>
     </div>
   </div>
@@ -177,9 +178,19 @@
   <div class="paused-badge assist-badge" id="assistBadge">🧭 Tap a province for the solver</div>
   <div class="paused-badge ping-badge" id="pingBadge">🔮 Tap a spot to dowse for the nearest relic</div>
   <div class="paused-badge" id="pausedBadge">Paused — look around, then ▶ to resume</div>
+  <button class="mapview-btn" id="mapViewBtn" title="Full-screen province map (while paused)">🗺 Map</button>
+  <div class="mapview" id="mapView" aria-label="Province map">
+    <canvas id="mapViewCanvas"></canvas>
+    <div class="mapview-tip" id="mapViewTip">Drag to pan · scroll or pinch to zoom · tap a province to go there</div>
+  </div>
 
   <div class="toast" id="toast">
     <span id="toastText"></span>
+  </div>
+
+  <div class="minimap" id="minimap" aria-label="Province map">
+    <canvas id="minimapCanvas"></canvas>
+    <div class="minimap-tip" id="minimapTip"></div>
   </div>
 
   <nav class="dock" aria-label="Game controls">
@@ -230,6 +241,7 @@
           <dt>Addresses</dt><dd>Provinces (16×16 chunks) are named by compass from the origin: S1E1 holds the origin, N1E1 is just north of it, S2W1 two south and one west. Inside a province, columns A–H then AA–HH, rows 1–16 from the top-left: the origin is S1E1 A1. Seams (⚙) shows the province names</dd>
           <dt class="kingdom-only">🧭 Solver</dt><dd class="kingdom-only">Tap it, then a province: it slowly opens every cell there that is provably safe, reading numbers across the border but never clicking outside or guessing. When it stops, the next move is yours. Tap 🧭 again to stop it. Each solver click costs 3 resources</dd>
           <dt class="kingdom-only">🔮 Dowse</dt><dd class="kingdom-only">With a goal set: tap it, then any spot. A gold cone shows the compass direction (one of 16) of the nearest unopened relic from there — no distance, so ping from a few places and see where the cones cross. Pings cost 10, 20, 30… resources</dd>
+          <dt>🗺 Map</dt><dd>The province map in the corner (key M, or View settings): each tile is a province — filled as it is cleared (green when done), framed green/amber by whoever has more units there, with a green/amber bar splitting the province's forces (numbers on big tiles), red ☠ for lairs, ★ relics. Click or drag it to move the view, scroll to zoom it, hover for details. While paused, 🗺 Map opens it full-screen (drag, pinch or scroll; tap a province to go there)</dd>
           <dt>No flags</dt><dd>Mines are never marked: you keep them in your head</dd>
           <dt>❚❚ Pause</dt><dd>Freezes the board (and in Kingdom the towns and lairs); you can still pan and zoom</dd>
         </dl>

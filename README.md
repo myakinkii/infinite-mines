@@ -1,0 +1,112 @@
+# Infinite Mines
+
+An endless, no-flag minesweeper that grows into a small desert kingdom.
+You sweep; your towns settle the land you open, gather what you harvest,
+and fight the lairs your mistakes awaken. Every world comes from a seed, so
+the same seed is the same desert for everyone — which is what makes
+[legends](docs/LEGENDS.md) possible.
+
+**Play:** https://myakinkii.github.io/infinite-mines/
+
+## How it plays
+
+- **Sweep without flags.** Tap to open, swipe to open a line. Hits don't end the game.
+  Mines thicken the farther you go from the origin.
+- **Provinces.** The world is cut into 16×16 provinces, named from the seed (*Shi-Bida*, *Hath-Sarun*…)
+  and coded by compass from the origin (`S4E1` = 4th row south, 1st column east). Cells inside are
+  `A1`…`HH16`, top-left first.
+- **Kingdom mode.** Open blank land (*oases*) and towns appear on it — fixed by the land itself,
+  never by the order you open it. Each town rules the cells nearest to it, roads link touching
+  zones, and garrisons grow with blank land. Claim known mines to harvest numbers into resources
+  and reinforcements.
+- **Lairs.** Hitting a mine raids your nearest town and leaves a lair that keeps sending growing
+  waves until its province is cleared.
+- **Relics.** Set a goal (6, 7 or 8) and collect that many cells showing that digit — Shrines,
+  Seals or Crowns, each with a name. A relic counts once its province is cleared and it is yours
+  (inside your town's zone, or, if sealed in a pocket too small for a town, while its province has
+  your towns and no enemy one).
+- **The kingdom falls** when your four heartland provinces around the origin are lost.
+
+### The dock
+
+| | |
+|---|---|
+| ↻ | New world (mode, rules, goal, density, ramp, seed, start) |
+| ❚❚ | Pause — the board freezes; pan and zoom, or open the full-screen **🗺 Map** |
+| ⌖ | Back to the origin |
+| ⚙ | View: roads, clusters (zones), seams (province grid), the corner map |
+| ? | Help |
+| 🔮 | *(Kingdom)* Dowse: tap a spot, a compass cone points towards the nearest unopened relic (10, 20, 30… resources) |
+| 🧭 | *(Kingdom)* Solver: tap a province, it opens every provably safe cell there, slowly (3 resources a click) — never guessing, never crossing the border |
+
+On desktop the **province map** sits in the corner (key **M**): click or drag to move, scroll to zoom.
+
+## Settings and links
+
+Everything is in the URL, so a link is a challenge:
+
+| Parameter | Values |
+|---|---|
+| `seed` | up to 7 base-36 characters, e.g. `5XD` |
+| `mode` | `kingdom`, `classic` |
+| `rules` | `live` (towns act at once, hits raid) or `chunks` (decided when a province is cleared) |
+| `density` | `intermediate` (15.6% at the origin) or `expert` (20.6%) |
+| `ramp` | `gentle`, `normal`, `steep` — how fast density climbs towards 30% |
+| `goal` | `0` (endless), `6`, `7`, `8` |
+| `start` | first click, e.g. `0_0`, applied on load |
+
+Example: `?seed=5XD&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=7&start=0_0`
+
+Higher density only *adds* mines, so a harder setting is the same desert, more broken: towns on
+untouched land stay (with their names), others shrink or vanish, and new relics can appear.
+
+## Legends
+
+[docs/LEGENDS.md](docs/LEGENDS.md) — named seeds with rumours and (spoiler) maps:
+*The Six Shrines*, *The Dragon's Lair*, *The Sealed Crypts*.
+
+Maps are drawn with the game's own code:
+
+```sh
+npm run legend-map -- --seed 5XD --density intermediate --ramp normal --goal 7 \
+  --radius 64 --title "The Sealed Crypts" --out docs/legends/5XD.svg
+```
+
+## Logs and reruns
+
+Every game is recorded as an action log, and the game is fully deterministic, so a log reruns
+exactly. In the browser console:
+
+```js
+game.log           // the log: settings + events (clicks tagged d deducible / g guess / b blind / m mine)
+game.exportLog()   // download it as JSON
+game.replay(log)   // rerun it from scratch (ends paused)
+```
+
+## Development
+
+No build step is needed to play: GitHub Pages serves the files as they are (ES modules).
+
+```sh
+npm install
+npm run dev        # Vite dev server
+npm run build      # optional production bundle
+```
+
+| File | What it holds |
+|---|---|
+| `src/config.js` | settings, seeded hashing, province/cell notation |
+| `src/world.js` | the infinite minefield in 16×16 chunks |
+| `src/grid.js` | grid helpers: lines, components, distance fields |
+| `src/realm.js` | towns, zones, roads, garrisons, raids, the kingdom tick |
+| `src/solver.js` | deduction-only solver (the 🧭 crew, click tags) |
+| `src/names.js` | seed-based names for provinces, towns and relics |
+| `src/minimap.js` | the province map |
+| `src/renderer.js` | drawing the board |
+| `src/input.js` | taps, swipes, pan and zoom |
+| `src/game.js` | the app: HUD, dock, loop, dowsing, logs |
+| `tools/legend-map.mjs` | legend maps (SVG) |
+
+## License
+
+See [LICENSE](LICENSE).
