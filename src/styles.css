@@ -173,7 +173,7 @@ body[data-mode="classic"] .dock .kingdom-only { display: none; }
 .paused-badge {
   position: fixed;
   left: 50%;
-  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(134px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   display: none;
   padding: 7px 14px;
@@ -193,13 +193,45 @@ body.paused .paused-badge { display: block; }
 body.paused .assist-badge,
 .assist-badge { display: none; }
 body.assist-arming .assist-badge { display: block; }
+body.paused .ping-badge,
+.ping-badge { display: none; }
+body.ping-arming .ping-badge { display: block; }
+body.ping-arming canvas { cursor: crosshair; }
 body.assist-arming canvas { cursor: cell; }
-#assistBtn.active { color: var(--accent); border-color: var(--accent); }
 body.paused canvas { cursor: grab; }
 
 .dock-btn:active {
   transform: scale(0.94);
 }
+
+/* Solver and dowsing: a small colour-coded pair floating above the origin button. */
+.dock-center {
+  position: relative;
+  display: grid;
+}
+.dock-tools {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 14px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+}
+.dock-mini {
+  width: 38px;
+  height: 38px;
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+.dock-mini svg {
+  width: 18px;
+  height: 18px;
+}
+#assistBtn { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); }
+#pingBtn { color: #f2cc60; border-color: rgba(242, 204, 96, 0.45); }
+#assistBtn.active { background: rgba(56, 189, 248, 0.22); border-color: var(--accent); }
+#pingBtn.active { background: rgba(242, 204, 96, 0.22); border-color: #f2cc60; }
 
 .modal {
   position: fixed;
@@ -366,7 +398,7 @@ button.primary:hover {
 
 .toast {
   position: fixed;
-  bottom: calc(84px + env(safe-area-inset-bottom, 0px)); /* above the dock */
+  bottom: calc(134px + env(safe-area-inset-bottom, 0px)); /* above the dock and its solver/dowse pair */
   left: 50%;
   transform: translateX(-50%);
   background: rgba(248, 81, 73, 0.16);

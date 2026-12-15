@@ -175,6 +175,7 @@
   </div>
 
   <div class="paused-badge assist-badge" id="assistBadge">🧭 Tap a province for the solver</div>
+  <div class="paused-badge ping-badge" id="pingBadge">🔮 Tap a spot to dowse for the nearest relic</div>
   <div class="paused-badge" id="pausedBadge">Paused — look around, then ▶ to resume</div>
 
   <div class="toast" id="toast">
@@ -189,12 +190,19 @@
       <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-pause"><path d="M9 6v12M15 6v12"/></svg>
       <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-play"><path d="M8 5.5v13l10.5-6.5z" class="fill"/></svg>
     </button>
-    <button id="assistBtn" class="dock-btn" title="Solver: sweep a province" aria-label="Solver: sweep a province" aria-pressed="false">
+    <div class="dock-center">
+      <div class="dock-tools">
+        <button id="assistBtn" class="dock-btn dock-mini" title="Solver: sweep a province" aria-label="Solver: sweep a province" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
-    </button>
-    <button id="centerBtn" class="dock-btn" title="Go to origin" aria-label="Go to origin">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" class="fill"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
-    </button>
+        </button>
+        <button id="pingBtn" class="dock-btn dock-mini" title="Dowse for the nearest relic" aria-label="Dowse for the nearest relic" aria-pressed="false" style="display:none">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l3.5 9L12 21l-3.5-9z"/><path d="M5 12h2M17 12h2"/></svg>
+        </button>
+      </div>
+      <button id="centerBtn" class="dock-btn" title="Go to origin" aria-label="Go to origin">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" class="fill"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+      </button>
+    </div>
     <button id="settingsBtn" class="dock-btn" title="View settings" aria-label="View settings" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.55 1.55M17.15 17.15l1.55 1.55M5.3 18.7l1.55-1.55M17.15 6.85l1.55-1.55"/></svg>
     </button>
@@ -217,9 +225,10 @@
           <dt>Tap / drag from a closed tile</dt><dd>Reveal (swipe to reveal a whole line)</dd>
           <dt>Drag from an open tile</dt><dd>Pan the board (also right / middle mouse, or hold Space)</dd>
           <dt>Scroll</dt><dd>Zoom</dd>
-          <dt>Goal (optional)</dt><dd>Open cells showing exactly the goal digit: they become relics (gold rings). Win by holding enough of them — in Kingdom only relics inside your towns' zones count (solid ring); you can keep playing after victory</dd>
+          <dt>Goal (optional)</dt><dd>Open cells showing exactly the goal digit: they become relics (gold rings). Win by holding enough of them: a relic counts once its whole province is cleared — and, in Kingdom, only inside your towns' zones (solid ring). You can keep playing after victory</dd>
           <dt>Addresses</dt><dd>Provinces (16×16 chunks) are named by compass from the origin: S1E1 holds the origin, N1E1 is just north of it, S2W1 two south and one west. Inside a province, columns A–H then AA–HH, rows 1–16 from the top-left: the origin is S1E1 A1. Seams (⚙) shows the province names</dd>
           <dt>🧭 Solver</dt><dd>Tap it, then a province: it slowly opens every cell there that is provably safe, reading numbers across the border but never clicking outside or guessing. When it stops, the next move is yours. Tap 🧭 again to stop it. In Kingdom each solver click costs 3 resources; in Classic it is free</dd>
+          <dt>🔮 Dowse</dt><dd>With a goal set: tap it, then any spot. A gold cone shows the compass direction (one of 16) of the nearest unopened relic from there — no distance, so ping from a few places and see where the cones cross. In Kingdom pings cost 10, 20, 30… resources; in Classic they are free</dd>
           <dt>No flags</dt><dd>Mines are never marked: you keep them in your head</dd>
           <dt class="kingdom-only">❚❚ Pause</dt><dd class="kingdom-only">Freezes the kingdom and the board; you can still pan and zoom</dd>
         </dl>

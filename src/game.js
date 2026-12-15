@@ -38,7 +38,11 @@ const CONFIG = {
   // (attack > collect > move), starting at the first click.
   TICK_MS: 3000,
   ASSIST_STEP_MS: 450, // the solver opens one cell (or one flood) per step: slow enough to watch
-  ASSIST_FEE: 3, // kingdom: resources per solver click (a typical click opens ~2, pockets pay more)
+  ASSIST_FEE: 3,
+  PING_FEE_STEP: 10, // kingdom: the n-th dowsing ping costs n × 10 resources (classic: free)
+  PING_RADIUS: 192, // how far a ping searches for the nearest unopened relic (cells)
+  PING_SHOW_MS: 4000, // a dowsing cone stays this long, then fades out
+  PING_FADE_MS: 2000, // kingdom: resources per solver click (a typical click opens ~2, pockets pay more)
   // Upkeep ("idle decay"): every UPKEEP_EVERY_SEC seconds, towns of UPKEEP_SIDES lose
   // 1 unit (never below 1). Standing still bleeds the army; collecting refills it.
   UPKEEP_EVERY_SEC: 15,
@@ -139,6 +143,7 @@ class ChunkWorld {
     this.chunks = new Map();
     this.firstMoveDone = false;
     this.firstClick = null; // { gx, gy }: with the seed and settings it fully defines the minefield
+    this.pings = []; // dowsing pings: { gx, gy, sector } (16 compass sectors, 0 = east)
     this.clearedCount = 0;
     this.hits = 0; // mines stepped on; non-fatal, play continues
     this.solvedChunks = 0; // chunks with every safe cell open; their mines are disabled
@@ -167,6 +172,7 @@ class ChunkWorld {
     this.chunks.clear();
     this.firstMoveDone = false;
     this.firstClick = null; // { gx, gy }: with the seed and settings it fully defines the minefield
+    this.pings = []; // dowsing pings: { gx, gy, sector } (16 compass sectors, 0 = east)
     this.clearedCount = 0;
     this.hits = 0;
     this.solvedChunks = 0;
@@ -259,6 +265,49 @@ class ChunkWorld {
     const lx = ((gx % size) + size) % size;
     const ly = ((gy % size) + size) % size;
     return { cx, cy, lx, ly, idx: ly * size + lx };
+  }
+
+  /** Mine or not, straight from the seed (also for land not generated yet). */
+  mineAt(gx, gy) {
+    const f = this.firstClick;
+    if (f && Math.abs(gx - f.gx) <= 1 && Math.abs(gy - f.gy) <= 1) return false;
+    return cellRandom(this.seed, gx, gy) < this.densityAt(gx, gy);
+  }
+
+  /**
+   * Dowsing: the unopened cell showing the goal digit nearest to (gx, gy), within
+   * maxR cells (ties: smaller y, then x). Returns { gx, gy } or null.
+   */
+  nearestUnfoundRelic(gx, gy, maxR = CONFIG.PING_RADIUS) {
+    if (!this.goal) return null;
+    let best = null;
+    let bestD = Infinity;
+    const test = (x, y) => {
+      if (this.mineAt(x, y) || this.getCellState(x, y).revealed) return;
+      let n = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && this.mineAt(x + dx, y + dy)) n++;
+      if (n !== this.goal) return;
+      const d = Math.hypot(x - gx, y - gy);
+      if (d < bestD - 1e-9 || (Math.abs(d - bestD) < 1e-9 && (y < best.gy || (y === best.gy && x < best.gx)))) {
+        bestD = d;
+        best = { gx: x, gy: y };
+      }
+    };
+    for (let r = 0; r <= maxR && r <= bestD; r++) {
+      if (r === 0) {
+        test(gx, gy);
+        continue;
+      }
+      for (let x = gx - r; x <= gx + r; x++) {
+        test(x, gy - r);
+        test(x, gy + r);
+      }
+      for (let y = gy - r + 1; y <= gy + r - 1; y++) {
+        test(gx - r, y);
+        test(gx + r, y);
+      }
+    }
+    return best;
   }
 
   densityAt(gx, gy) {
@@ -387,9 +436,19 @@ class ChunkWorld {
     return true;
   }
 
-  /** A relic counts while it is held: in Kingdom it must lie in the zone of one of your towns. */
+  /** The province (chunk) holding the relic is fully cleared: no closed safe cell left there. */
+  relicCleared(r) {
+    const size = CONFIG.CHUNK_SIZE;
+    const chunk = this.chunks.get(`${Math.floor(r.gx / size)},${Math.floor(r.gy / size)}`);
+    return !!chunk && chunk.safeLeft === 0;
+  }
+
+  /**
+   * A relic counts while it is held: its province is cleared (so no lair can still
+   * rise there) and, in Kingdom, it lies in the zone of one of your towns.
+   */
   relicHeld(r) {
-    return this.mode !== "kingdom" || this.isOwnLand(r.gx, r.gy, "player");
+    return this.relicCleared(r) && (this.mode !== "kingdom" || this.isOwnLand(r.gx, r.gy, "player"));
   }
 
   relicsHeld() {
@@ -768,6 +827,9 @@ class Realm {
 
   reset() {
     this.cellIds = new Map(); // chunkKey -> Int32Array of cluster ids (0 = none)
+    // The zone field, kept between updates so new reveals only propagate local changes:
+    this.cellDist = new Map(); // chunkKey -> Float64Array: walking distance to the cell's town
+    this.cellDir = new Map(); // chunkKey -> Int8Array: NEIGHBORS_8 step that reached the cell (-1 = seat / none)
     // id -> { id, size, blanks, mx, my (centre of mass), gx, gy (seat), cx, cy (seat chunk), color, xs, ys,
     //         owner: null (not a settlement) | "neutral" | "player" | "enemy", units, granted }
     this.clusters = new Map();
@@ -802,6 +864,53 @@ class Realm {
 
   get(id) {
     return this.clusters.get(id);
+  }
+
+  // Zone field accessors (distance to the town, step back towards it).
+  fieldArrays(gx, gy) {
+    const size = CONFIG.CHUNK_SIZE;
+    const cx = Math.floor(gx / size);
+    const cy = Math.floor(gy / size);
+    const key = `${cx},${cy}`;
+    let d = this.cellDist.get(key);
+    if (!d) {
+      d = new Float64Array(size * size).fill(Infinity);
+      this.cellDist.set(key, d);
+      this.cellDir.set(key, new Int8Array(size * size).fill(-1));
+    }
+    return [d, this.cellDir.get(key), (gy - cy * size) * size + (gx - cx * size)];
+  }
+
+  distAt(gx, gy) {
+    const [d, , i] = this.fieldArrays(gx, gy);
+    return d[i];
+  }
+
+  setField(gx, gy, dist, dir) {
+    const [d, r, i] = this.fieldArrays(gx, gy);
+    d[i] = dist;
+    r[i] = dir;
+  }
+
+  // Walks the stored steps back from (gx, gy) to its town's seat: [xs, ys] from the cell to the seat.
+  traceToSeat(gx, gy) {
+    const xs = [gx];
+    const ys = [gy];
+    for (let guard = 0; guard < 100000; guard++) {
+      const [, r, i] = this.fieldArrays(gx, gy);
+      const k = r[i];
+      if (k < 0) break;
+      gx -= NEIGHBORS_8[k][0];
+      gy -= NEIGHBORS_8[k][1];
+      xs.push(gx);
+      ys.push(gy);
+    }
+    return [xs, ys];
+  }
+
+  isTownCell(gx, gy) {
+    const c = this.clusters.get(this.idAt(gx, gy));
+    return !!(c && c.owner);
   }
 
   settlements() {
@@ -1209,15 +1318,352 @@ class Realm {
   /** Process newly revealed cells ([x, y, ...]). Returns true if anything changed. */
   update(log) {
     if (log.length === 0) return false;
-    const seen = new Set();
-    const touched = [];
+    // New open cells (not yet in any cluster), grouped into 8-connected regions.
+    const fresh = new Set();
     for (let i = 0; i < log.length; i += 2) {
-      if (seen.has(packCell(log[i], log[i + 1]))) continue;
-      const comp = collectComponent(this.world, log[i], log[i + 1], seen);
-      for (const id of this.partition(comp)) touched.push(id);
+      const x = log[i];
+      const y = log[i + 1];
+      if (this.world.isOpen(x, y) && !this.idAt(x, y)) fresh.add(packCell(x, y));
+    }
+    const touched = [];
+    const done = new Set();
+    for (let i = 0; i < log.length; i += 2) {
+      const start = packCell(log[i], log[i + 1]);
+      if (!fresh.has(start) || done.has(start)) continue;
+      const region = [start];
+      done.add(start);
+      for (let h = 0; h < region.length; h++) {
+        const x = Math.round(region[h] / 1048576);
+        const y = region[h] - x * 1048576;
+        for (const [dx, dy] of NEIGHBORS_8) {
+          const k = packCell(x + dx, y + dy);
+          if (fresh.has(k) && !done.has(k)) {
+            done.add(k);
+            region.push(k);
+          }
+        }
+      }
+      // Cells of this region already absorbed by an earlier step of this update are skipped.
+      const cells = region.filter((k) => {
+        const x = Math.round(k / 1048576);
+        return !this.idAt(x, k - x * 1048576);
+      });
+      if (cells.length === 0) continue;
+      for (const id of this.absorb(cells)) touched.push(id);
     }
     this.recolor(touched);
     return true;
+  }
+
+  // New open cells: grow the towns' zones incrementally if they touch a town pocket,
+  // otherwise (a pocket without towns yet) re-partition that small pocket from scratch.
+  absorb(cells) {
+    const towns = new Set();
+    const bare = new Set(); // clusters of town-less pockets touching the new cells
+    for (const k of cells) {
+      const x = Math.round(k / 1048576);
+      const y = k - x * 1048576;
+      for (const [dx, dy] of NEIGHBORS_8) {
+        const id = this.idAt(x + dx, y + dy);
+        if (!id) continue;
+        const c = this.clusters.get(id);
+        if (!c) continue;
+        if (c.owner) towns.add(id);
+        else bare.add(id);
+      }
+    }
+    if (towns.size === 0) {
+      const x = Math.round(cells[0] / 1048576);
+      const comp = collectComponent(this.world, x, cells[0] - x * 1048576, new Set());
+      return this.partition(comp);
+    }
+    // The town-less pockets join the town pocket: their cells are re-assigned too.
+    const added = new Set(cells);
+    for (const id of bare) {
+      const c = this.clusters.get(id);
+      for (let i = 0; i < c.xs.length; i++) {
+        added.add(packCell(c.xs[i], c.ys[i]));
+        this.setId(c.xs[i], c.ys[i], 0);
+        this.setField(c.xs[i], c.ys[i], Infinity, -1);
+      }
+      this.dropCluster(c);
+    }
+    // Spread from the town cells bordering the new land (shortcuts may also reach old cells).
+    const changed = new Map(); // packed cell -> previous cluster id
+    const heap = new MinHeap();
+    const seeded = new Set();
+    for (const k of added) {
+      const x = Math.round(k / 1048576);
+      const y = k - x * 1048576;
+      for (const [dx, dy] of NEIGHBORS_8) {
+        const nk = packCell(x + dx, y + dy);
+        if (seeded.has(nk) || added.has(nk) || !this.isTownCell(x + dx, y + dy)) continue;
+        seeded.add(nk);
+        heap.push(this.distAt(x + dx, y + dy), nk);
+      }
+    }
+    this.propagate(heap, added, changed, null);
+    return this.commitChanges(changed, added);
+  }
+
+  /**
+   * Dijkstra relaxation over town land (cells with a town id, plus `extra` cells not yet
+   * assigned). Each improved cell takes the owner of the cell it was reached from (or
+   * `forceId` for a new town's region). Records previous owners in `changed`.
+   */
+  propagate(heap, extra, changed, forceId) {
+    while (heap.size > 0) {
+      const k = heap.pop();
+      const d = heap.lastPriority;
+      const x = Math.round(k / 1048576);
+      const y = k - x * 1048576;
+      if (d > this.distAt(x, y)) continue;
+      const id = this.idAt(x, y);
+      for (let s = 0; s < 8; s++) {
+        const nx = x + NEIGHBORS_8[s][0];
+        const ny = y + NEIGHBORS_8[s][1];
+        const nk = packCell(nx, ny);
+        if (!(extra && extra.has(nk)) && !this.isTownCell(nx, ny)) continue;
+        const nd = d + NEIGHBORS_8[s][2];
+        if (nd < this.distAt(nx, ny) - 1e-9) {
+          if (!changed.has(nk)) changed.set(nk, this.idAt(nx, ny));
+          this.setField(nx, ny, nd, s);
+          this.setId(nx, ny, forceId || id);
+          heap.push(nd, nk);
+        }
+      }
+    }
+  }
+
+  // The region a new town seated at `seat` would win from the current zones (nothing is changed).
+  trialRegion(seat) {
+    const won = new Map(); // packed cell -> tentative distance
+    const heap = new MinHeap();
+    won.set(seat, 0);
+    heap.push(0, seat);
+    while (heap.size > 0) {
+      const k = heap.pop();
+      const d = heap.lastPriority;
+      if (d > won.get(k)) continue;
+      const x = Math.round(k / 1048576);
+      const y = k - x * 1048576;
+      for (const [dx, dy, w] of NEIGHBORS_8) {
+        const nx = x + dx;
+        const ny = y + dy;
+        const nk = packCell(nx, ny);
+        if (!this.isTownCell(nx, ny)) continue;
+        const nd = d + w;
+        if (nd < this.distAt(nx, ny) - 1e-9 && nd < (won.has(nk) ? won.get(nk) : Infinity) - 1e-9) {
+          won.set(nk, nd);
+          heap.push(nd, nk);
+        }
+      }
+    }
+    return won;
+  }
+
+  // Seat for a region: its blank cell nearest the centre of mass (any cell if it has no blank).
+  seatOf(cells) {
+    let sx = 0;
+    let sy = 0;
+    const pts = [];
+    for (const k of cells) {
+      const x = Math.round(k / 1048576);
+      const y = k - x * 1048576;
+      pts.push([k, x, y]);
+      sx += x;
+      sy += y;
+    }
+    sx /= pts.length;
+    sy /= pts.length;
+    let best = null; // packed cells can be negative: null means none
+    let bestD = Infinity;
+    let bestBlank = false;
+    for (const [k, x, y] of pts) {
+      const isBlank = this.world.countAdjacentMines(x, y) === 0;
+      if (bestBlank && !isBlank) continue;
+      const d = (x - sx) ** 2 + (y - sy) ** 2;
+      if ((isBlank && !bestBlank) || d < bestD) {
+        bestD = d;
+        best = k;
+        bestBlank = isBlank;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Applies changed cells to the clusters (membership, size, garrison growth), founds
+   * new towns in oversized zones, and rebuilds the roads of every zone whose field moved.
+   * Returns the ids touched (for recolouring).
+   */
+  commitChanges(changed, added) {
+    const affected = new Set();
+    const rebuild = () => {
+      // Re-derive members of every cluster that lost or gained cells.
+      const gained = new Map();
+      for (const [k, prev] of changed) {
+        const x = Math.round(k / 1048576);
+        const y = k - x * 1048576;
+        const id = this.idAt(x, y);
+        if (prev) affected.add(prev);
+        affected.add(id);
+        if (id !== prev) {
+          if (!gained.has(id)) gained.set(id, [[], []]);
+          gained.get(id)[0].push(x);
+          gained.get(id)[1].push(y);
+        }
+      }
+      for (const id of affected) {
+        const c = this.clusters.get(id);
+        if (!c) continue;
+        const xs = [];
+        const ys = [];
+        for (let i = 0; i < c.xs.length; i++) {
+          if (this.idAt(c.xs[i], c.ys[i]) === id) {
+            xs.push(c.xs[i]);
+            ys.push(c.ys[i]);
+          }
+        }
+        const g = gained.get(id);
+        if (g) {
+          for (let i = 0; i < g[0].length; i++) {
+            xs.push(g[0][i]);
+            ys.push(g[1][i]);
+          }
+          gained.delete(id); // count each gain once even if rebuild() runs again
+        }
+        let sx = 0;
+        let sy = 0;
+        let blanks = 0;
+        for (let i = 0; i < xs.length; i++) {
+          sx += xs[i] + 0.5;
+          sy += ys[i] + 0.5;
+          if (this.world.countAdjacentMines(xs[i], ys[i]) === 0) blanks++;
+        }
+        Object.assign(c, { xs, ys, size: xs.length, blanks, mx: sx / xs.length, my: sy / xs.length });
+        if (this.world.rules !== "live" && c.owner === "neutral") c.owner = Realm.ownerFor(this.world.chunkStatus(c.cx, c.cy));
+        this.grow(c);
+      }
+      changed.clear();
+    };
+    rebuild();
+
+    // Oversized zones found a new town in their far part, if it has enough blank land.
+    const tried = new Set();
+    for (let guard = 0; guard < 200; guard++) {
+      let big = null;
+      for (const id of affected) {
+        const c = this.clusters.get(id);
+        if (c && c.owner && c.size > CONFIG.ZONE_MAX && !tried.has(id) && (!big || c.size > big.size || (c.size === big.size && c.id < big.id))) big = c;
+      }
+      if (!big) break;
+      // Far part: around the zone's blank cell farthest (by walking) from its town.
+      let far = null; // packed cells can be negative: null means none
+      let farD = -1;
+      for (let i = 0; i < big.xs.length; i++) {
+        if (this.world.countAdjacentMines(big.xs[i], big.ys[i]) !== 0) continue;
+        const d = this.distAt(big.xs[i], big.ys[i]);
+        if (d > farD) {
+          farD = d;
+          far = packCell(big.xs[i], big.ys[i]);
+        }
+      }
+      if (far === null || farD === 0) {
+        tried.add(big.id);
+        continue;
+      }
+      const blanksIn = (won) => {
+        let n = 0;
+        for (const k of won.keys()) {
+          const x = Math.round(k / 1048576);
+          if (this.world.countAdjacentMines(x, k - x * 1048576) === 0) n++;
+        }
+        return n;
+      };
+      let won = this.trialRegion(far);
+      if (blanksIn(won) < CONFIG.TOWN_MIN_BLANKS) {
+        tried.add(big.id);
+        continue;
+      }
+      // Lloyd for the new town among the fixed ones: re-seat on its region's blank cell nearest the centre.
+      let seat = far;
+      for (let iter = 0; iter < CONFIG.LLOYD_ITERS; iter++) {
+        const next = this.seatOf(won.keys());
+        if (next === seat || next === null) break;
+        seat = next;
+        won = this.trialRegion(seat);
+      }
+      // Found it: the seat and everything it wins.
+      const id = this.nextId++;
+      const gx = Math.round(seat / 1048576);
+      const gy = seat - gx * 1048576;
+      const c = { id, color: -1, owner: null, units: 0, granted: 0, xs: [], ys: [], size: 0, blanks: 0, gx, gy,
+        cx: Math.floor(gx / CONFIG.CHUNK_SIZE), cy: Math.floor(gy / CONFIG.CHUNK_SIZE), mx: gx + 0.5, my: gy + 0.5 };
+      c.owner = this.world.rules === "live" ? "player" : Realm.ownerFor(this.world.chunkStatus(c.cx, c.cy));
+      this.clusters.set(id, c);
+      this.seatAt.set(seat, id);
+      this.incident.set(id, new Set());
+      changed.set(seat, this.idAt(gx, gy));
+      this.setField(gx, gy, 0, -1);
+      this.setId(gx, gy, id);
+      const heap = new MinHeap();
+      heap.push(0, seat);
+      this.propagate(heap, null, changed, id);
+      rebuild();
+    }
+
+    this.rebuildRoads(affected);
+    return [...affected].filter((id) => this.clusters.has(id));
+  }
+
+  // Roads of the given zones: cheapest contact with each touching zone, traced back to both seats.
+  rebuildRoads(ids) {
+    for (const id of ids) {
+      const keys = this.incident.get(id);
+      if (!keys) continue;
+      for (const key of [...keys]) {
+        const e = this.edges.get(key);
+        this.edges.delete(key);
+        if (!e) continue;
+        const other = e.a === id ? e.b : e.a;
+        const ok = this.incident.get(other);
+        if (ok) ok.delete(key);
+        keys.delete(key);
+      }
+    }
+    const best = new Map();
+    for (const id of ids) {
+      const c = this.clusters.get(id);
+      if (!c || !c.owner) continue;
+      for (let i = 0; i < c.xs.length; i++) {
+        const x = c.xs[i];
+        const y = c.ys[i];
+        const di = this.distAt(x, y);
+        for (const [dx, dy, w] of NEIGHBORS_8) {
+          const b = this.idAt(x + dx, y + dy);
+          if (!b || b === id || !this.isTownCell(x + dx, y + dy)) continue;
+          const cost = di + w + this.distAt(x + dx, y + dy);
+          const a1 = Math.min(id, b);
+          const b1 = Math.max(id, b);
+          const key = `${a1}:${b1}`;
+          const cur = best.get(key);
+          // contact stored as (cell in zone a1, cell in zone b1)
+          const pa = id === a1 ? [x, y] : [x + dx, y + dy];
+          const pb = id === a1 ? [x + dx, y + dy] : [x, y];
+          if (!cur || cost < cur.cost - 1e-9) best.set(key, { a: a1, b: b1, pa, pb, cost });
+        }
+      }
+    }
+    for (const [key, { a, b, pa, pb, cost }] of best) {
+      const [lx, ly] = this.traceToSeat(pa[0], pa[1]);
+      const [rx, ry] = this.traceToSeat(pb[0], pb[1]);
+      const xs = lx.reverse().concat(rx);
+      const ys = ly.reverse().concat(ry);
+      this.edges.set(key, { a, b, xs, ys, length: cost, minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) });
+      this.incident.get(a).add(key);
+      this.incident.get(b).add(key);
+    }
   }
 
   dropCluster(c) {
@@ -1328,9 +1774,10 @@ class Realm {
     const { owner, dist, parent } = field;
 
     // Commit clusters.
-    const groups = seeds.map(() => ({ xs: [], ys: [], sx: 0, sy: 0, blanks: 0 }));
+    const groups = seeds.map(() => ({ xs: [], ys: [], sx: 0, sy: 0, blanks: 0, idx: [] }));
     for (let i = 0; i < n; i++) {
       const g = groups[owner[i]];
+      g.idx.push(i);
       g.xs.push(comp.xs[i]);
       g.ys.push(comp.ys[i]);
       g.sx += comp.xs[i] + 0.5;
@@ -1344,6 +1791,17 @@ class Realm {
       if (g.xs.length === 0) return;
       const id = s.id || this.nextId++;
       for (let i = 0; i < g.xs.length; i++) this.setId(g.xs[i], g.ys[i], id);
+      // Keep the field (distance, step back to the seat) so later reveals can be incremental.
+      for (const li of g.idx) {
+        const p = parent[li];
+        let dir = -1;
+        if (p >= 0) {
+          const dx = comp.xs[li] - comp.xs[p];
+          const dy = comp.ys[li] - comp.ys[p];
+          dir = NEIGHBORS_8.findIndex(([ax, ay]) => ax === dx && ay === dy);
+        }
+        this.setField(comp.xs[li], comp.ys[li], isTown ? dist[li] : Infinity, isTown ? dir : -1);
+      }
       const gx = comp.xs[s.li];
       const gy = comp.ys[s.li];
       const c = s.prev || { id, color: -1, owner: null, units: 0, granted: 0 };
@@ -1736,6 +2194,7 @@ class BoardRenderer {
 
     if (kingdom) this.renderVertices(minGx, maxGx, minGy, maxGy, tilePx);
     if (world.relics.length) this.renderRelics(minGx, maxGx, minGy, maxGy, tilePx);
+    if (world.pings.length) this.renderPings(tilePx, now);
     if (lairs.length) {
       // Active lairs: pulsing amber halo until their chunk is cleared.
       const pulse = 0.5 + 0.5 * Math.sin(now / 260);
@@ -1858,6 +2317,56 @@ class BoardRenderer {
   }
 
   // Relics (goal digits opened): thin dotted gold ring, denser and brighter while held.
+  // Dowsing cones: a soft gold compass sector (22.5°) from each ping spot, fading with distance.
+  // Cones fade out after a few seconds: remembering them is the player's job.
+  renderPings(tilePx, now) {
+    const { ctx, camX, camY, width, height, world } = this;
+    const reach = CONFIG.PING_RADIUS * tilePx;
+    const half = Math.PI / 16;
+    ctx.save();
+    for (const p of world.pings) {
+      const age = now - p.born;
+      const fade = age < CONFIG.PING_SHOW_MS ? 1 : 1 - (age - CONFIG.PING_SHOW_MS) / CONFIG.PING_FADE_MS;
+      if (!(fade > 0)) continue;
+      ctx.globalAlpha = fade;
+      const x = (p.gx + 0.5 - camX) * tilePx + width / 2;
+      const y = (p.gy + 0.5 - camY) * tilePx + height / 2;
+      const a = (p.sector * Math.PI) / 8;
+      const g = ctx.createRadialGradient(x, y, tilePx * 0.5, x, y, reach);
+      g.addColorStop(0, "rgba(255, 215, 90, 0.16)");
+      g.addColorStop(0.35, "rgba(255, 215, 90, 0.07)");
+      g.addColorStop(1, "rgba(255, 215, 90, 0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.arc(x, y, reach, a - half, a + half);
+      ctx.closePath();
+      ctx.fill();
+      // Edges, faint and dotted, so overlapping cones stay readable.
+      ctx.strokeStyle = "rgba(255, 215, 90, 0.28)";
+      ctx.lineWidth = Math.max(1, tilePx * 0.03);
+      ctx.setLineDash([Math.max(2, tilePx * 0.1), Math.max(4, tilePx * 0.25)]);
+      for (const e of [a - half, a + half]) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.cos(e) * reach * 0.6, y + Math.sin(e) * reach * 0.6);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      // The spot itself: a small gold diamond.
+      const r = tilePx * 0.22;
+      ctx.fillStyle = "rgba(255, 215, 90, 0.85)";
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r, y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   renderRelics(minGx, maxGx, minGy, maxGy, tilePx) {
     const { ctx, camX, camY, width, height, world } = this;
     ctx.save();
@@ -2203,6 +2712,8 @@ class GameApp {
       fallenNewBtn: document.getElementById("fallenNewBtn"),
       pauseBtn: document.getElementById("pauseBtn"),
       assistBtn: document.getElementById("assistBtn"),
+      pingBtn: document.getElementById("pingBtn"),
+      pingBadge: document.getElementById("pingBadge"),
       clockStat: document.getElementById("clockStat"),
       resourcesBox: document.getElementById("resourcesBox"),
       goalSelect: document.getElementById("goalSelect"),
@@ -2254,6 +2765,7 @@ class GameApp {
     );
     this.won = false; // goal reached once (stays won while playing on)
     this.lastRelics = 0;
+    this.lastHeld = 0;
     this.urlStart = url.start; // autostart: first click applied once the app is ready
     document.body.dataset.mode = this.world.mode;
     this.realm = new Realm(this.world);
@@ -2341,8 +2853,19 @@ class GameApp {
     this.assist = null; // { cx, cy, queue, lastX, lastY } while the solver works a province
     this.assistArmed = false;
     this.assistAccum = 0;
-    this.input.isTargeting = () => this.assistArmed;
-    this.input.onTarget = (cell) => this.startAssist(cell);
+    this.pingArmed = false;
+    this.input.isTargeting = () => this.assistArmed || this.pingArmed;
+    this.input.onTarget = (cell) => (this.pingArmed ? this.ping(cell) : this.startAssist(cell));
+    this.ui.pingBtn.addEventListener("click", () => {
+      if (this.pingArmed) return this.armPing(false);
+      if (this.assistArmed) this.armAssist(false);
+      if (!this.world.firstMoveDone) return this.flashToast("Open a cell first", "warn", 1600);
+      const fee = this.pingFee();
+      if (fee > this.world.balance) {
+        return this.flashToast(`🔮 Dowsing costs ${fee} resources now — claim some mines first`, "warn", 2400);
+      }
+      this.armPing(true);
+    });
     this.renderer.assistTarget = () => this.assist;
     this.ui.assistBtn.addEventListener("click", () => {
       if (this.assist || this.assistArmed) this.stopAssist(this.assist ? "🧭 Solver stopped" : null);
@@ -2350,6 +2873,7 @@ class GameApp {
     });
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.assistArmed) this.armAssist(false);
+      if (e.key === "Escape" && this.pingArmed) this.armPing(false);
     });
     this.ui.replayBtn.addEventListener("click", () => this.openNewWorld(true));
     this.ui.victoryReplay.addEventListener("click", () => this.openNewWorld(true));
@@ -2488,6 +3012,7 @@ class GameApp {
     );
     this.won = false;
     this.lastRelics = 0;
+    this.lastHeld = 0;
     this.renderer.selected = null;
     this.fallen = false;
     this.ui.fallen.classList.remove("show");
@@ -2504,6 +3029,7 @@ class GameApp {
     this.ui.toast.classList.remove("show");
     this.armyHistory = [];
     this.stopAssist(null);
+    if (this.pingArmed) this.armPing(false);
     this.newLog();
     this.syncHUD();
   }
@@ -2588,6 +3114,7 @@ class GameApp {
   // Events: ["r", x, y, tag] tap reveal · ["l", x0, y0, x1, y1, tags] swipe segment · ["c", x, y] claim ·
   // (tags, see clickTag: s first click · d deducible · g guess · b blind · m provable mine)
   // ["A", "S1E1"] solver asked to sweep a province · ["a", x, y, fee] solver click ·
+  // ["p", x, y, fee] dowsing ping ·
   // ["k", town] attack · ["m", from, to] move ·
   // ["u"] reveal processing (towns, raids) · ["t"] kingdom tick (3 s).
   newLog() {
@@ -2645,6 +3172,17 @@ class GameApp {
         break;
       case "A": // the player asked the solver to sweep this province: a marker, changes nothing
         break;
+      case "p": {
+        // Dowsing ping from (x, y): a compass cone towards the nearest unopened relic.
+        const t = w.nearestUnfoundRelic(ev[1], ev[2]);
+        if (!t) return null;
+        w.spent += ev[3] || 0;
+        const a = Math.atan2(t.gy - ev[2], t.gx - ev[1]);
+        const sector = ((Math.round(a / (Math.PI / 8)) % 16) + 16) % 16;
+        out = { gx: ev[1], gy: ev[2], sector, born: performance.now() };
+        w.pings.push(out);
+        break;
+      }
       default:
         return null;
     }
@@ -2693,6 +3231,7 @@ class GameApp {
       if (diverged < 0 && JSON.stringify(this.log.events.slice(before)) !== JSON.stringify([ev])) diverged = i;
     });
     this.processUpdate();
+    for (const p of this.world.pings) p.born = -Infinity; // replayed pings are long gone
     this.elapsedMs = this.tickNo * CONFIG.TICK_MS;
     this.tickAccum = 0;
     const first = this.world.firstClick;
@@ -2821,6 +3360,32 @@ class GameApp {
   // Click on open ground: attack an enemy settlement with every road-connected
   // garrison, or select one of yours and click a road neighbour to move units.
   // ---- Solver assist: deduction-only sweeping of one province ----
+  // ---- Dowsing: point towards the nearest unopened relic from a chosen spot ----
+  pingFee() {
+    return this.world.mode === "kingdom" ? (this.world.pings.length + 1) * CONFIG.PING_FEE_STEP : 0;
+  }
+
+  armPing(on) {
+    if (on && this.pingArmed) return;
+    this.pingArmed = on;
+    const fee = this.pingFee();
+    this.ui.pingBadge.textContent = `🔮 Tap a spot to dowse for the nearest relic${fee ? ` (−${fee})` : ""}`;
+    document.body.classList.toggle("ping-arming", on);
+    this.ui.pingBtn.classList.toggle("active", on);
+    this.ui.pingBtn.setAttribute("aria-pressed", String(on));
+  }
+
+  ping(cell) {
+    this.armPing(false);
+    const fee = this.pingFee();
+    if (fee > this.world.balance) return this.flashToast(`🔮 Not enough resources (${fee})`, "warn", 2000);
+    const p = this.act(["p", cell.gx, cell.gy, fee]);
+    if (!p) return this.flashToast(`🔮 No unopened relic within ${CONFIG.PING_RADIUS} cells`, "warn", 2400);
+    const names = ["E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW", "N", "NNE", "NE", "ENE"];
+    this.flashToast(`🔮 The nearest relic lies ${names[p.sector]} of ${cellAddress(cell.gx, cell.gy)}${fee ? ` (−${fee})` : ""}`, "success", 3000);
+    this.syncHUD();
+  }
+
   armAssist(on) {
     this.assistArmed = on;
     document.body.classList.toggle("assist-arming", on);
@@ -3053,23 +3618,36 @@ class GameApp {
   syncRelics() {
     const w = this.world;
     this.ui.relicsBox.style.display = w.goal ? "" : "none";
+    this.ui.pingBtn.style.display = w.goal ? "" : "none";
+    this.ui.pingBtn.title = `Dowse: point towards the nearest unopened relic${this.pingFee() ? ` (costs ${this.pingFee()})` : ""}`;
     if (!w.goal) return;
     const held = w.relicsHeld();
     // Announce new relics only after the realm has absorbed the reveal (towns/zones up to date).
     if (w.relics.length > this.lastRelics && w.revealedLog.length === 0) {
       const fresh = w.relics.slice(this.lastRelics);
-      const heldFresh = fresh.filter((r) => w.relicHeld(r)).length;
+      const pending = fresh.find((r) => !w.relicHeld(r));
+      const where = pending ? provinceName(Math.floor(pending.gx / CONFIG.CHUNK_SIZE), Math.floor(pending.gy / CONFIG.CHUNK_SIZE)) : "";
       this.flashToast(
-        heldFresh === fresh.length
+        !pending
           ? `✦ Relic secured — ${held} / ${w.goal}`
-          : `✦ Relic found — hold its land with a town (${held} / ${w.goal} held)`,
+          : !w.relicCleared(pending)
+            ? `✦ Relic found — clear ${where} to secure it (${held} / ${w.goal})`
+            : `✦ Relic found — hold its land with a town (${held} / ${w.goal})`,
         "success",
-        2400
+        2600
       );
       this.lastRelics = w.relics.length;
+      this.lastHeld = held;
+    } else if (held > this.lastHeld && w.revealedLog.length === 0) {
+      // A province with a relic was cleared (or its land taken): the relic now counts.
+      this.flashToast(`✦ Relic secured — ${held} / ${w.goal}`, "success", 2400);
+      this.lastHeld = held;
+    } else if (held < this.lastHeld) {
+      this.lastHeld = held;
     }
     this.ui.relicsStat.innerHTML = `${held} / ${w.goal}${this.won ? ' <span class="star">★</span>' : ""}`;
-    this.ui.relicsBox.title = `Relics held / needed (${w.relics.length} found). In Kingdom a relic counts only inside one of your towns' zones.`;
+    this.ui.relicsBox.title = `Relics held / needed (${w.relics.length} found). A relic counts once its province is cleared` +
+      (w.mode === "kingdom" ? " and it lies inside one of your towns' zones." : ".");
     if (!this.won && held >= w.goal && !this.fallen && w.revealedLog.length === 0) this.victory();
   }
 
