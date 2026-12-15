@@ -2849,7 +2849,7 @@ class GameApp {
       if (e.key === "Escape" && this.modal) this.closeModal();
     });
     this.ui.pauseBtn.addEventListener("click", () => this.setPaused(!this.paused));
-    this.input.isFrozen = () => this.paused && this.world.mode === "kingdom";
+    this.input.isFrozen = () => this.paused;
     this.assist = null; // { cx, cy, queue, lastX, lastY } while the solver works a province
     this.assistArmed = false;
     this.assistAccum = 0;
@@ -2871,6 +2871,7 @@ class GameApp {
       if (this.assist || this.assistArmed) this.stopAssist(this.assist ? "🧭 Solver stopped" : null);
       else this.armAssist(true);
     });
+    window.addEventListener("resize", () => this.layoutDock());
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.assistArmed) this.armAssist(false);
       if (e.key === "Escape" && this.pingArmed) this.armPing(false);
@@ -2950,7 +2951,7 @@ class GameApp {
     btn.title = paused ? "Resume" : "Pause";
     btn.setAttribute("aria-label", btn.title);
     btn.setAttribute("aria-pressed", String(paused));
-    document.body.classList.toggle("paused", paused && this.world.mode === "kingdom");
+    document.body.classList.toggle("paused", paused);
     if (paused) this.renderer.selected = null;
   }
 
@@ -3360,6 +3361,44 @@ class GameApp {
   // Click on open ground: attack an enemy settlement with every road-connected
   // garrison, or select one of yours and click a road neighbour to move units.
   // ---- Solver assist: deduction-only sweeping of one province ----
+  /**
+   * Dock outline: one SVG path around the strip and, when shown, the raised middle that
+   * holds the dowsing/solver pair — the same margin around every button, round caps and
+   * smooth concave joins. Redrawn only when the layout changes.
+   */
+  layoutDock() {
+    const dock = document.querySelector(".dock");
+    const path = dock && dock.querySelector(".dock-shape path");
+    if (!path) return;
+    const d = dock.getBoundingClientRect();
+    if (!d.width) return;
+    const m = 6; // margin around buttons (matches the dock padding)
+    const f = 12; // radius of the concave joins
+    // Path coordinates: the dock's border box, with 0.5 offsets for a crisp 1px stroke.
+    const x0 = 0.5;
+    const y0 = 0.5;
+    const x1 = d.width - 0.5;
+    const y1 = d.height - 0.5;
+    const R = (y1 - y0) / 2;
+    const tools = [...dock.querySelectorAll(".dock-tools .dock-btn")]
+      .map((b) => b.getBoundingClientRect())
+      .filter((r) => r.width > 0);
+    let p = `M ${x0 + R} ${y0} `;
+    if (tools.length) {
+      const hl = Math.min(...tools.map((r) => r.left)) - d.left - m;
+      const hr = Math.max(...tools.map((r) => r.right)) - d.left + m;
+      const ht = Math.min(...tools.map((r) => r.top)) - d.top - m;
+      const rt = Math.min((hr - hl) / 2, tools[0].height / 2 + m);
+      p +=
+        `L ${hl - f} ${y0} A ${f} ${f} 0 0 0 ${hl} ${y0 - f} ` +
+        `L ${hl} ${ht + rt} A ${rt} ${rt} 0 0 1 ${hl + rt} ${ht} ` +
+        `L ${hr - rt} ${ht} A ${rt} ${rt} 0 0 1 ${hr} ${ht + rt} ` +
+        `L ${hr} ${y0 - f} A ${f} ${f} 0 0 0 ${hr + f} ${y0} `;
+    }
+    p += `L ${x1 - R} ${y0} A ${R} ${R} 0 0 1 ${x1 - R} ${y1} L ${x0 + R} ${y1} A ${R} ${R} 0 0 1 ${x0 + R} ${y0} Z`;
+    if (path.getAttribute("d") !== p) path.setAttribute("d", p);
+  }
+
   // ---- Dowsing: point towards the nearest unopened relic from a chosen spot ----
   pingFee() {
     return this.world.mode === "kingdom" ? (this.world.pings.length + 1) * CONFIG.PING_FEE_STEP : 0;
@@ -3619,6 +3658,7 @@ class GameApp {
     const w = this.world;
     this.ui.relicsBox.style.display = w.goal ? "" : "none";
     this.ui.pingBtn.style.display = w.goal ? "" : "none";
+    this.layoutDock();
     this.ui.pingBtn.title = `Dowse: point towards the nearest unopened relic${this.pingFee() ? ` (costs ${this.pingFee()})` : ""}`;
     if (!w.goal) return;
     const held = w.relicsHeld();

@@ -2,6 +2,7 @@
   --bg: #0d1117;
   --panel: rgba(22, 27, 34, 0.88);
   --border: #30363d;
+  --dock-bg: #171c24; /* solid, so the dock and its raised middle join into one shape */
   --text: #e6edf3;
   --muted: #8b949e;
   --accent: #38bdf8;
@@ -127,19 +128,35 @@ button.active {
   bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   display: flex;
-  gap: 12px;
+  gap: 10px;
   padding: 6px;
-  background: var(--panel);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--border);
+  /* The outline (strip + raised middle) is an SVG path drawn by GameApp.layoutDock(). */
+  background: none;
+  border: 1px solid transparent;
   border-radius: 999px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   z-index: 10;
 }
 
+.dock-shape {
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  z-index: -1;
+  pointer-events: none;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.4));
+}
+.dock-shape path {
+  fill: var(--dock-bg);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
 .dock-btn {
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border-radius: 50%;
   display: grid;
@@ -150,8 +167,8 @@ button.active {
 }
 
 .dock-btn svg {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
@@ -173,7 +190,7 @@ body[data-mode="classic"] .dock .kingdom-only { display: none; }
 .paused-badge {
   position: fixed;
   left: 50%;
-  bottom: calc(134px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(128px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   display: none;
   padding: 7px 14px;
@@ -204,7 +221,8 @@ body.paused canvas { cursor: grab; }
   transform: scale(0.94);
 }
 
-/* Solver and dowsing: a small colour-coded pair floating above the origin button. */
+/* Dowsing and solver: a colour-coded pair in the dock's raised middle (one outline,
+   the same 6px margin around every button, curved joins into the strip). */
 .dock-center {
   position: relative;
   display: grid;
@@ -212,21 +230,13 @@ body.paused canvas { cursor: grab; }
 .dock-tools {
   position: absolute;
   left: 50%;
-  bottom: calc(100% + 14px);
+  bottom: calc(100% + 1px);
   transform: translateX(-50%);
   display: flex;
-  gap: 8px;
+  gap: 10px;
 }
 .dock-mini {
-  width: 38px;
-  height: 38px;
-  background: var(--panel);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
-}
-.dock-mini svg {
-  width: 18px;
-  height: 18px;
+  background: rgba(255, 255, 255, 0.03);
 }
 #assistBtn { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); }
 #pingBtn { color: #f2cc60; border-color: rgba(242, 204, 96, 0.45); }
@@ -398,7 +408,7 @@ button.primary:hover {
 
 .toast {
   position: fixed;
-  bottom: calc(134px + env(safe-area-inset-bottom, 0px)); /* above the dock and its solver/dowse pair */
+  bottom: calc(128px + env(safe-area-inset-bottom, 0px)); /* above the dock and its raised middle */
   left: 50%;
   transform: translateX(-50%);
   background: rgba(248, 81, 73, 0.16);
