@@ -159,6 +159,7 @@ class ChunkWorld {
     // (gx, gy) -> owner of the settlement whose land holds this open cell, or null.
     // Installed by the app from the Realm; lets conquered land be claimed before the whole chunk is.
     this.landOwner = null;
+    this.provinceHolder = null; // (cx, cy) -> "player" | "enemy" | null, from the towns there (set by GameApp)
   }
 
   reset(density = this.density, seed = randomSeed(), ramp = this.ramp, mode = this.mode, rules = this.rules, goal = this.goal) {
@@ -448,7 +449,17 @@ class ChunkWorld {
    * rise there) and, in Kingdom, it lies in the zone of one of your towns.
    */
   relicHeld(r) {
-    return this.relicCleared(r) && (this.mode !== "kingdom" || this.isOwnLand(r.gx, r.gy, "player"));
+    if (!this.relicCleared(r)) return false;
+    if (this.mode !== "kingdom" || this.isOwnLand(r.gx, r.gy, "player")) return true;
+    // A relic walled into a pocket too small for a town (often a 7 or an 8) belongs to no zone:
+    // it counts while its province is yours (your towns there, no enemy town).
+    const size = CONFIG.CHUNK_SIZE;
+    return (
+      this.landOwner !== null &&
+      this.landOwner(r.gx, r.gy) === null &&
+      this.provinceHolder !== null &&
+      this.provinceHolder(Math.floor(r.gx / size), Math.floor(r.gy / size)) === "player"
+    );
   }
 
   relicsHeld() {
@@ -2777,6 +2788,15 @@ class GameApp {
     this.world.landOwner = (gx, gy) => {
       const c = this.realm.clusters.get(this.realm.idAt(gx, gy));
       return c ? c.owner : null;
+    };
+    this.world.provinceHolder = (cx, cy) => {
+      let player = false;
+      for (const c of this.realm.settlements()) {
+        if (c.cx !== cx || c.cy !== cy) continue;
+        if (c.owner === "enemy") return "enemy";
+        if (c.owner === "player") player = true;
+      }
+      return player ? "player" : null;
     };
     this.lastPocketUpdate = 0;
     this.renderer = new BoardRenderer(this.canvas, this.world, this.realm);
