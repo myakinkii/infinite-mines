@@ -62,6 +62,8 @@ Everything is in the URL, so a link is a challenge:
 
 Example: `?seed=5XD&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=7&start=0_0`
 
+Each density and ramp is an *age* of the same desert, from **Dawn** (Intermediate · gentle) to
+**Dusk** (Expert · steep) — see [the ages](docs/LEGENDS.md#the-ages-of-the-sand).
 Higher density only *adds* mines, so a harder setting is the same desert, more broken: towns on
 untouched land stay (with their names), others shrink or vanish, and new relics can appear.
 

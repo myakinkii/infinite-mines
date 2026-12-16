@@ -9,37 +9,44 @@ Play links assume the GitHub Pages build at `https://myakinkii.github.io/infinit
 Maps are drawn by `node tools/legend-map.mjs` (see the script for options): sand darkens where
 mines thicken, green is blank land, dashed tracks are roads, gold towns are **ancient** — they
 stand in every age, with the same name — and stars are relics. The ages add dashed towns (gone
-by the last age), ruins of first-age towns, blue oases, and each relic's story in brackets.
+by Dusk), ruins of towns that stood at Dawn, blue oases, and each relic's story in brackets.
 
 ## The ages of the sand
 
 The desert keeps time. Every grain of land has its hour, and when the hour comes the sand takes
 it: a dune rolls in, a stone goes under, a hearth goes cold. The settings are the ages of one
-desert — the same seed seen earlier or later — but time does not run the same everywhere:
+desert — the same seed seen earlier or later — and each age is an hour of one long day:
 
-- **The age** (Intermediate or Expert) is how old the heartland is. Around the place where you
-  wake, it decides everything: Intermediate is the earlier age, Expert the later.
-- **The sandstorms** (the ramp: gentle, normal, steep) age the frontier. The fiercer the storms,
-  the faster the far lands are buried, and far enough out the storms matter more than the age:
-  an early desert under steep storms is buried deeper than a late one under gentle winds.
+| | gentle (calm) | normal | steep (storms) |
+|---|---|---|---|
+| **Intermediate** (morning) | **Dawn** | **Morning** | **Morning Storm** |
+| **Expert** (evening) | **Golden Hour** | **Evening** | **Dusk** |
 
-Only the ends never move: Intermediate · gentle is always the first age, and Expert · steep, the
-late age in the fiercest storms, is always the last. Between them the order depends on where you
-stand:
+- **The time of day** (the density) is how old the heartland is. Where you wake, it alone
+  decides: every morning comes before every evening.
+- **The weather** (the ramp) ages the frontier. The fiercer the sandstorms, the faster the far
+  lands are buried; far enough out the weather matters more than the hour, and a stormy morning
+  is buried deeper than a calm evening.
+
+Dawn is always the first age and Dusk, the evening in the fiercest storm, always the last.
+Between them the order depends on where you stand:
 
 | Out from the origin | From earliest to latest |
 |---|---|
-| up to ~18 cells | Int · gentle, Int · normal, Int · steep, Exp · gentle, Exp · normal, Exp · steep |
-| around 32 cells | Int · gentle, Int · normal, Exp · gentle, Exp · normal, **Int · steep**, Exp · steep |
-| 64 cells and beyond | Int · gentle, **Exp · gentle**, Int · normal, Exp · normal, Int · steep, Exp · steep |
+| where you wake | the three mornings together, then the three evenings |
+| up to ~18 cells (the heartland) | Dawn, Morning, Morning Storm, Golden Hour, Evening, Dusk |
+| around 32 cells | Dawn, Morning, Golden Hour, Evening, **Morning Storm**, Dusk |
+| 64 cells and beyond | Dawn, **Golden Hour**, Morning, Evening, Morning Storm, Dusk |
 
-(The storms of Intermediate · steep overtake Expert · gentle at about 19 cells and Expert · normal
-at about 28; past about 55 cells the gentle winds of Expert lag behind Intermediate · normal.)
-The legend maps order the ages cell by cell, so a relic's story is told in the order its own
-patch of sand lived through them.
+(The Morning Storm overtakes the Golden Hour at about 19 cells and the Evening at about 28; past
+about 55 cells the calm Golden Hour lags behind the Morning.) The legend maps order the ages cell
+by cell, so a relic's story is told in the order its own patch of sand lived through them.
+
+After Dusk comes the night, and nothing stands in it. When the Sandborn possess the whole
+heartland, pitch-black night consumes the kingdom.
 
 - **Ancient towns** stand in every age. Other towns shrink as the sand closes in; some fall, and
-  what remains is a small pocket of open ground — the **ruins**, still bearing their first-age names.
+  what remains is a small pocket of open ground — the **ruins**, still bearing the names they had at Dawn.
 - **Oases** are small pockets of open ground that never held a town.
 - **Relics** change with the sand around them and keep their names. A Shrine half-buried becomes
   a Seal; a Seal walled in on every side becomes a Crown. Some rise out of plain sand in a later
@@ -52,7 +59,7 @@ patch of sand lived through them.
 
 ## The Six Shrines — `HVM`
 
-*Intermediate · normal · goal 6* — [play](https://myakinkii.github.io/infinite-mines/?seed=HVM&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=6&start=0_0)
+*Morning (Intermediate · normal) · goal 6* — [play](https://myakinkii.github.io/infinite-mines/?seed=HVM&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=6&start=0_0)
 
 > Six shrines ring the place where you wake. Pilgrims say you can hear their bells from the first step.
 
@@ -70,7 +77,7 @@ Shrines of Mozam, Kuli and Fazasi (Gi-Kega, N1W1), Gihugom (La-Kaanul, N1E1), Mo
 
 ## The Dragon's Lair — `3834`
 
-*Intermediate · normal · goal 6* — [play](https://myakinkii.github.io/infinite-mines/?seed=3834&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=6&start=0_0)
+*Morning (Intermediate · normal) · goal 6* — [play](https://myakinkii.github.io/infinite-mines/?seed=3834&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=6&start=0_0)
 
 > The road south runs through Lan-Firal, where something old sleeps under the sand.
 > Those who walked it say there is one step no one can know — you take it, or you turn back.
@@ -92,7 +99,7 @@ One shrine waits next to the origin (Rim-Vati). The rest lie south, past the lai
 
 ## The Sealed Crypts — `5XD`
 
-*Intermediate · normal and harder · goal 7* — [play](https://myakinkii.github.io/infinite-mines/?seed=5XD&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=7&start=0_0)
+*Morning (Intermediate · normal) and later · goal 7* — [play](https://myakinkii.github.io/infinite-mines/?seed=5XD&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=7&start=0_0)
 
 > Beneath Shi-Bida the seals lie sealed. No town was ever raised above them, and none can be.
 > The keepers of Shuze remember the way; the bold need no map, only nerve.
@@ -101,8 +108,8 @@ One shrine waits next to the origin (Rim-Vati). The rest lie south, past the lai
 The crypts survive every setting except Intermediate · gentle; on Expert the desert grows
 three more seals (Vak-Nathdam, San-Kishis, Va-Sihom).
 
-In the first age the crypts were shrines — Kafak and Vurmaas still were, and Kukran was plain
-sand. In the last age (Expert · steep) two seals are gone: the Seal of Doki is buried, and the
+At Dawn the crypts were shrines — Kafak and Vurmaas still were, and Kukran was plain
+sand. At Dusk (Expert · steep) two seals are gone: the Seal of Doki is buried, and the
 Seal of Khizan by Vak-Nathdam is walled in on every side and becomes the **Crown of Khizan** —
 the first of the Eight Crowns.
 
@@ -122,14 +129,14 @@ the first of the Eight Crowns.
 
 ## The Eight Crowns — `5XD`
 
-*Expert · steep · goal 8* — [play](https://myakinkii.github.io/infinite-mines/?seed=5XD&mode=kingdom&rules=live&density=expert&ramp=steep&goal=8&start=0_0)
+*Dusk (Expert · steep) · goal 8* — [play](https://myakinkii.github.io/infinite-mines/?seed=5XD&mode=kingdom&rules=live&density=expert&ramp=steep&goal=8&start=0_0)
 
-> In the last age, after the storms, eight crowns lie under the sand around the place where you wake —
+> At Dusk, in the last of the storms, eight crowns lie under the sand around the place where you wake —
 > old shrines and seals, walled in on every side. No number will tell you where one rests;
 > only the dowser's cone, and the stillness of the stones around it.
 > Two sleep side by side in Nor-Khamlam. One waits beyond Zir-Zi, at the edge of the northern storm.
 
-The same desert as the Sealed Crypts, ages later. It is long: the crowns lie 42 to 135 cells out.
+The same desert as the Sealed Crypts, at Dusk. It is long: the crowns lie 42 to 135 cells out.
 
 <details><summary>Map and walkthrough (spoilers)</summary>
 

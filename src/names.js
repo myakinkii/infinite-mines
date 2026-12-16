@@ -83,3 +83,19 @@ export function townName(seed, gx, gy) {
     return cap(word(r, roll < 7 ? 2 : 3));
   });
 }
+
+/**
+ * The age of a setting (see docs/LEGENDS.md, "The ages of the sand"): the density is the time
+ * of day (Intermediate morning, Expert evening), the ramp the weather (gentle calm, steep storm).
+ * Dawn is always the first age and Dusk the last; between them the order depends on distance.
+ */
+const AGES = {
+  intermediate: { gentle: "Dawn", normal: "Morning", steep: "Morning Storm" },
+  expert: { gentle: "Golden Hour", normal: "Evening", steep: "Dusk" }
+};
+
+/** ageName("expert", "steep") -> "Dusk"; density may also be the number (0.15625 / 0.20625). */
+export function ageName(density, ramp) {
+  const d = typeof density === "number" ? (density >= 0.2 ? "expert" : "intermediate") : density;
+  return (AGES[d] && AGES[d][ramp]) || "";
+}

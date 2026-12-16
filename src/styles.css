@@ -418,6 +418,16 @@ body[data-mode="classic"] .modal-card .kingdom-only {
   border-color: var(--accent);
 }
 
+.age-line {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.age-line b {
+  color: var(--warn-text);
+  font-weight: 700;
+}
+
 .form-error {
   min-height: 1em;
   font-size: 12px;

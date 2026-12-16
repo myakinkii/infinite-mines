@@ -13,8 +13,8 @@
 //
 // Ages (--ages 1, the default): density is time. Every cell has a fixed roll from the seed and
 // is a mine once the density there passes it, so a harder setting is the same desert later on.
-// Intermediate/gentle is the first age (lowest density everywhere), Expert/steep the last.
-// The map then also shows: towns that are gone by the last age (dashed), ruins of first-age
+// Intermediate/gentle is the first age, Dawn (lowest density everywhere), Expert/steep the
+// last, Dusk. The map then also shows: towns that are gone by Dusk (dashed), ruins of Dawn
 // towns whose land holds no town now (with their old names), oases (small blank pockets that
 // never held a town), and for each relic its history at that cell ("a Seal before"), plus
 // relics of earlier ages that are lost now (buried, or evolved past the goal digit).
@@ -24,7 +24,7 @@ import { CONFIG, provinceName, cellAddress } from "../src/config.js";
 import { ChunkWorld } from "../src/world.js";
 import { Realm } from "../src/realm.js";
 import { packCell, NEIGHBORS_8 } from "../src/grid.js";
-import { provinceTitle, townName, relicName } from "../src/names.js";
+import { provinceTitle, townName, relicName, ageName } from "../src/names.js";
 
 const DENSITIES = { intermediate: 0.15625, expert: 0.20625 };
 
@@ -342,7 +342,7 @@ function main() {
   // Title and key.
   const title = a.title || `Seed ${a.seed.toUpperCase()}`;
   out.push(`<text x="${margin}" y="26" font-family="Georgia, serif" font-size="20" font-weight="bold" fill="#3a2208">${esc(title)}</text>`);
-  out.push(`<text x="${W - margin}" y="26" font-family="Georgia, serif" font-size="11" fill="#5b3a1a" text-anchor="end">seed ${esc(a.seed.toUpperCase())} · ${a.density}/${a.ramp} · start 0,0 · ${list.length} relic${list.length === 1 ? "" : "s"} of ${a.goal}</text>`);
+  out.push(`<text x="${W - margin}" y="26" font-family="Georgia, serif" font-size="11" fill="#5b3a1a" text-anchor="end">seed ${esc(a.seed.toUpperCase())} · ${ageName(a.density, a.ramp)} (${a.density} · ${a.ramp}) · start 0,0 · ${list.length} relic${list.length === 1 ? "" : "s"} of ${a.goal}</text>`);
   // Key: one row for the land, a second for the ages.
   const ky = H - 13 - (a.ages ? 18 : 0);
   const items = [
@@ -354,8 +354,8 @@ function main() {
     [`<line x1="0" y1="-4" x2="22" y2="-4" stroke="#8a5a2b" stroke-width="2" stroke-dasharray="5 3"/>`, "road", 26]
   ];
   const ageItems = [
-    [`<circle cx="4" cy="-4" r="4" fill="#fff4dc" stroke="#6b3f10" stroke-dasharray="1.5 1.2"/>`, "town gone by the last age"],
-    [`<path d="M0 1V-5L3 -9V1M6 1V-6L10 -3V1" fill="none" stroke="#5a3a1a" stroke-width="1.3"/>`, "ruins of a first-age town"],
+    [`<circle cx="4" cy="-4" r="4" fill="#fff4dc" stroke="#6b3f10" stroke-dasharray="1.5 1.2"/>`, "town gone by Dusk"],
+    [`<path d="M0 1V-5L3 -9V1M6 1V-6L10 -3V1" fill="none" stroke="#5a3a1a" stroke-width="1.3"/>`, "ruins of a town of Dawn"],
     [`<circle cx="4" cy="-4" r="4" fill="#3f8fc4"/>`, "oasis (never a town)"],
     [`<polygon points="${star(5, -4, 6)}" fill="none" stroke="#7a4a00" stroke-dasharray="1.5 1.5"/>`, "relic of an earlier age, lost"]
   ];
@@ -377,7 +377,7 @@ function main() {
   console.log(`${a.out}: ${realm.settlements().length} towns (${ancient.size} ancient in the area), ${realm.edges.size} roads, ${list.length} relics`);
   for (const r of list) console.log(`  ${r.name.padEnd(22)} ${r.at.padEnd(11)} ~${Math.round(r.r)} cells${r.sealed ? "  (sealed)" : ""}${r.story ? `  ages: ${r.story}` : ""}`);
   if (a.ages) {
-    console.log(`ages: ${ancient.size} ancient towns, ${nFading} towns gone by the last age, ${ruins.length} ruins of first-age towns, ${oases.length} oases`);
+    console.log(`ages: ${ancient.size} ancient towns, ${nFading} towns gone by Dusk, ${ruins.length} ruins of towns of Dawn, ${oases.length} oases`);
     lost.sort((p, q) => p.r - q.r);
     for (const l of lost) console.log(`  lost: ${l.name.padEnd(22)} ${l.at.padEnd(11)} ~${Math.round(l.r)} cells  ${l.fate}`);
   }

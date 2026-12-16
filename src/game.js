@@ -6,7 +6,7 @@ import { Realm } from "./realm.js";
 import { BoardRenderer } from "./renderer.js";
 import { InputController } from "./input.js";
 import { solveProvince, classifyCell } from "./solver.js";
-import { provinceTitle, townName, relicName } from "./names.js";
+import { provinceTitle, townName, relicName, ageName } from "./names.js";
 import { ProvinceMap, summarizeProvinces, describeProvince } from "./minimap.js";
 import { THEMES, THEME_NAMES, T, setTheme } from "./theme.js";
 
@@ -18,6 +18,7 @@ class GameApp {
       rulesSelect: document.getElementById("rulesSelect"),
       densitySelect: document.getElementById("densitySelect"),
       rampSelect: document.getElementById("rampSelect"),
+      ageLine: document.getElementById("ageLine"),
       solvedStat: document.getElementById("solvedStat"),
       resourcesStat: document.getElementById("resourcesStat"),
       townsStat: document.getElementById("townsStat"),
@@ -228,6 +229,7 @@ class GameApp {
     this.ui.victoryReplay.addEventListener("click", () => this.openNewWorld(true));
     this.ui.victoryNew.addEventListener("click", () => this.openNewWorld(false));
     this.ui.fallenNewBtn.addEventListener("click", () => this.openNewWorld(false));
+    for (const sel of [this.ui.densitySelect, this.ui.rampSelect]) sel.addEventListener("change", () => this.syncAgeLine());
   }
   openModal(el) {
     if (this.modal) this.modal.classList.remove("show");
@@ -244,6 +246,13 @@ class GameApp {
     this.ui.rulesRow.style.display = this.ui.modeSelect.value === "kingdom" ? "" : "none";
   }
 
+  /** The age the chosen density and ramp make (Dawn … Dusk), under the two selects. */
+  syncAgeLine() {
+    const name = ageName(parseFloat(this.ui.densitySelect.value), this.ui.rampSelect.value);
+    const note = { Dawn: "the first age", Dusk: "the last age" }[name] || "";
+    this.ui.ageLine.innerHTML = name ? `Age: <b>${name}</b>${note ? ` — ${note}` : ""}` : "";
+  }
+
   /** New world sheet, pre-set to the current world; `replay` fills in its seed. */
   openNewWorld(replay) {
     const w = this.world;
@@ -256,6 +265,7 @@ class GameApp {
     this.ui.seedInput.value = replay ? formatSeed(w.seed) : "";
     this.ui.seedError.textContent = "";
     this.syncRulesRow();
+    this.syncAgeLine();
     this.openModal(this.ui.newWorldModal);
   }
 

@@ -26,7 +26,7 @@ import { ChunkWorld } from "../src/world.js";
 import { Realm } from "../src/realm.js";
 import { packCell, NEIGHBORS_8 } from "../src/grid.js";
 import { solveProvince } from "../src/solver.js";
-import { provinceTitle, townName, relicName } from "../src/names.js";
+import { provinceTitle, townName, relicName, ageName } from "../src/names.js";
 
 const DENSITIES = { intermediate: 0.15625, expert: 0.20625 };
 const S = CONFIG.CHUNK_SIZE;
@@ -316,7 +316,7 @@ function render(a, seed, w, targets, legs, openedAt, towns, hits, sum, heartland
   const legColor = (i) => PAL[i % PAL.length];
   const BANDS = ["#f2d38a", "#e9b35f", "#df8f3c", "#c8692a"];
   const o = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Georgia, serif">`, `<rect width="${W}" height="${H}" fill="#f3e6c4"/>`];
-  const title = a.title || `${sum.seed} · ${a.density}/${a.ramp}${a.goal ? ` · goal ${a.goal}` : ""} — ${a.strategy === "drop" ? "dropping in" : "by land"} to ${targets.length === 1 ? targets[0].label : `${targets.length} targets`}`;
+  const title = a.title || `${sum.seed} · ${ageName(a.density, a.ramp)} (${a.density}/${a.ramp})${a.goal ? ` · goal ${a.goal}` : ""} — ${a.strategy === "drop" ? "dropping in" : "by land"} to ${targets.length === 1 ? targets[0].label : `${targets.length} targets`}`;
   o.push(`<text x="${m}" y="34" font-size="20" fill="#4a3520">${esc(title)}</text>`);
   o.push(`<text x="${m}" y="54" font-size="12" fill="#6b5235">Simulated honest player: deduction everywhere, likeliest-safe guesses. ${sum.guesses} guesses · ${sum.hits} hits. Town labels: name · guesses so far.</text>`);
   const sand = (d) => { const t = Math.min(1, Math.max(0, (d - 0.15) / 0.15)); const mix = (p, q) => Math.round(p + (q - p) * t); return `rgb(${mix(206, 150)},${mix(180, 108)},${mix(132, 70)})`; };
