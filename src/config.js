@@ -12,13 +12,12 @@ const CONFIG = {
   // At r = ramp the world is ~63% of the way from start to max.
   DENSITY_MAX: 0.3,
   DENSITY_RAMPS: { gentle: 128, normal: 64, steep: 32 },
-  // Closed-tile tint ramp: start density -> DENSITY_MAX.
-  DENSITY_TINT: ["#21262d", "#2c2650", "#4a1f35"],
+  // Closed-tile tint (colours in src/theme.js): start density -> DENSITY_MAX.
   DENSITY_TINT_GAMMA: 0.6, // < 1 makes the early (near-origin) rise visible
   // Pockets: connected open areas, split into towns' zones of influence (see TOWN_MIN_BLANKS).
   LLOYD_ITERS: 6, // centring passes when a big blank region seats several towns
   POCKET_UPDATE_MS: 80,
-  POCKET_COLORS: ["#58a6ff", "#3fb950", "#bc8cff", "#ffa657", "#39c5cf", "#f778ba"],
+  POCKET_COUNT: 6, // zone colours (each theme has this many)
   POCKET_TINT_ALPHA: 0.2, // pocket colour blended over the open-tile base
   // Towns come from the land itself, not from the order it was opened in: a blank region
   // (connected blank cells; it always opens all at once) with at least TOWN_MIN_BLANKS
@@ -30,7 +29,6 @@ const CONFIG = {
   // Garrison = 1 unit per BLANKS_PER_UNIT blank cells in the zone (min 1), granted as
   // the zone grows, to whoever owns the town.
   BLANKS_PER_UNIT: 2,
-  ROAD_COLOR: "#e3b341",
   // Each harvested number >= REINFORCE_MIN_DIGIT gives 1 unit to the green town
   // whose cluster holds the number cell (1s give none). Same rule for hits: each
   // number >= REINFORCE_MIN_DIGIT around a hit mine gives the enemy 1 unit.
@@ -60,17 +58,7 @@ const CONFIG = {
   LAIR_GROWTH: 1,
   // The four chunks around the origin. All cleared tainted (amber) at once = the kingdom falls.
   HEARTLAND: [[-1, -1], [0, -1], [-1, 0], [0, 0]],
-  OWNER_COLORS: { player: "#2ea043", enemy: "#d29922", neutral: "#8b949e" },
-  NUMBER_COLORS: {
-    1: "#58a6ff",
-    2: "#3fb950",
-    3: "#f85149",
-    4: "#bc8cff",
-    5: "#ffa657",
-    6: "#39c5cf",
-    7: "#f778ba",
-    8: "#8b949e"
-  }
+  // Colours live in src/theme.js.
 };
 
 /**

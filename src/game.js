@@ -8,6 +8,7 @@ import { InputController } from "./input.js";
 import { solveProvince, classifyCell } from "./solver.js";
 import { provinceTitle, townName, relicName } from "./names.js";
 import { ProvinceMap, summarizeProvinces, describeProvince } from "./minimap.js";
+import { THEMES, THEME_NAMES, T, setTheme } from "./theme.js";
 
 class GameApp {
   constructor() {
@@ -51,6 +52,7 @@ class GameApp {
       toastText: document.getElementById("toastText"),
       seamsBtn: document.getElementById("seamsBtn"),
       mapBtn: document.getElementById("mapBtn"),
+      themeBtn: document.getElementById("themeBtn"),
       minimapCanvas: document.getElementById("minimapCanvas"),
       minimapTip: document.getElementById("minimapTip"),
       mapView: document.getElementById("mapView"),
@@ -160,6 +162,8 @@ class GameApp {
     this.setupMinimap();
     this.ui.lairPay.addEventListener("click", () => this.payLair());
     this.setupMapView();
+    this.initTheme();
+    this.ui.themeBtn.addEventListener("click", () => this.applyTheme(THEME_NAMES[(THEME_NAMES.indexOf(T.name) + 1) % THEME_NAMES.length]));
     this.ui.seamsBtn.addEventListener("click", () => {
       this.renderer.showSeams = !this.renderer.showSeams;
       this.ui.seamsBtn.textContent = `Seams: ${this.renderer.showSeams ? "On" : "Off"}`;
@@ -298,6 +302,36 @@ class GameApp {
     document.body.classList.toggle("paused", paused);
     if (paused) this.renderer.selected = null;
     else this.showMapView(false);
+  }
+
+  /**
+   * Theme: a personal choice, kept on this device (localStorage). A ?theme= link sets it too;
+   * it is not part of the world, so writeUrl() leaves it out and logs never see it.
+   */
+  initTheme() {
+    let name = null;
+    const q = new URLSearchParams(location.search).get("theme");
+    if (q && THEMES[q]) name = q;
+    else {
+      try {
+        const saved = localStorage.getItem("infinite-sands-theme");
+        if (saved && THEMES[saved]) name = saved;
+      } catch {
+        // storage unavailable (private mode, sandbox): the default theme it is
+      }
+    }
+    this.applyTheme(name || "night", Boolean(q && THEMES[q]));
+  }
+
+  applyTheme(name, save = true) {
+    setTheme(name);
+    this.ui.themeBtn.textContent = `Theme: ${T.label}`;
+    if (!save) return;
+    try {
+      localStorage.setItem("infinite-sands-theme", T.name);
+    } catch {
+      // not kept: fine
+    }
   }
 
   /** Reads world settings from the URL into the New world controls; returns { seed, start }. */

@@ -1047,7 +1047,7 @@ class Realm {
   // Seat for a region (owner slot, or the whole pocket): the blank cell nearest its
   /** Greedy colouring; clusters within 2 cells of each other are neighbours. */
   recolor(ids) {
-    const palette = CONFIG.POCKET_COLORS.length;
+    const palette = CONFIG.POCKET_COUNT;
     const list = ids.map((id) => this.clusters.get(id)).filter(Boolean);
     list.sort((a, b) => b.size - a.size || a.id - b.id);
 

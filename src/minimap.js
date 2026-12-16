@@ -3,6 +3,7 @@
 // (centre in cells, tile size in px), so the same component can live in a corner panel
 // (desktop) or a full-screen sheet with drag and pinch (phones).
 import { CONFIG, provinceName } from "./config.js";
+import { T, rgba } from "./theme.js";
 import { provinceTitle } from "./names.js";
 
 /** Per-province facts from the world and realm. Map key: "cx,cy". */
@@ -81,7 +82,7 @@ export class ProvinceMap {
     const { ctx } = this;
     ctx.lineJoin = "round";
     ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(13, 17, 23, 0.85)";
+    ctx.strokeStyle = rgba("halo", 0.85);
     ctx.strokeText(text, x, y);
     ctx.fillStyle = color;
     ctx.fillText(text, x, y);
@@ -116,7 +117,7 @@ export class ProvinceMap {
     const toX = (gx) => width / 2 + ((gx - this.centerX) / size) * tile;
     const toY = (gy) => height / 2 + ((gy - this.centerY) / size) * tile;
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = "rgba(13, 17, 23, 0.92)";
+    ctx.fillStyle = rgba("halo", 0.92);
     ctx.fillRect(0, 0, width, height);
 
     const cx0 = Math.floor((this.centerX - (width / 2 / tile) * size) / size) - 1;
@@ -135,15 +136,15 @@ export class ProvinceMap {
         const w = tile - 2 * gap;
         // Unknown land: a faint outline only.
         if (!p || !p.visited) {
-          ctx.strokeStyle = "rgba(139, 148, 158, 0.12)";
+          ctx.strokeStyle = rgba("muted", 0.12);
           ctx.lineWidth = 1;
           ctx.strokeRect(x + 0.5, y + 0.5, w - 1, w - 1);
           if (!p) continue;
         } else {
           // Explored: base, then the cleared share as a fill from the bottom.
-          ctx.fillStyle = "rgba(48, 54, 61, 0.9)";
+          ctx.fillStyle = rgba("mapCell", 0.9);
           ctx.fillRect(x, y, w, w);
-          ctx.fillStyle = p.solved ? "rgba(63, 185, 80, 0.55)" : "rgba(88, 166, 255, 0.35)";
+          ctx.fillStyle = p.solved ? rgba("good", 0.55) : rgba("mapOpen", 0.35);
           const h = w * (p.solved ? 1 : p.cleared);
           ctx.fillRect(x, y + w - h, w, h);
         }
@@ -152,68 +153,68 @@ export class ProvinceMap {
         const pu = p.playerUnits;
         const eu = p.enemyUnits;
         if (p.player || p.enemy) {
-          ctx.strokeStyle = eu > pu ? CONFIG.OWNER_COLORS.enemy : CONFIG.OWNER_COLORS.player;
+          ctx.strokeStyle = eu > pu ? T.owner.enemy : T.owner.player;
           ctx.lineWidth = tile >= 18 ? 2 : 1;
           ctx.strokeRect(x + 1, y + 1, w - 2, w - 2);
         }
         if (pu + eu > 0) {
           const bh = Math.max(2, Math.round(tile * 0.1));
           const gw = (w * pu) / (pu + eu);
-          ctx.fillStyle = CONFIG.OWNER_COLORS.player;
+          ctx.fillStyle = T.owner.player;
           ctx.fillRect(x, y + w - bh, gw, bh);
-          ctx.fillStyle = CONFIG.OWNER_COLORS.enemy;
+          ctx.fillStyle = T.owner.enemy;
           ctx.fillRect(x + gw, y + w - bh, w - gw, bh);
         }
         // Lair: red frame and skull.
         if (p.lair) {
-          ctx.strokeStyle = "#f85149";
+          ctx.strokeStyle = T.danger;
           ctx.lineWidth = 2;
           ctx.strokeRect(x + 0.5, y + 0.5, w - 1, w - 1);
         }
         const icons = [];
-        if (p.lair) icons.push(["☠", "#ff7b72"]);
-        if (p.relics) icons.push([`${p.held === p.relics ? "★" : "☆"}${p.relics > 1 ? p.relics : ""}`, "#f2cc60"]);
+        if (p.lair) icons.push(["☠", T.lair]);
+        if (p.relics) icons.push([`${p.held === p.relics ? "★" : "☆"}${p.relics > 1 ? p.relics : ""}`, T.ping]);
         const big = tile >= 44 && p.visited;
         if (tile >= 22 && icons.length) {
           ctx.font = `700 ${Math.max(9, Math.floor(tile * (big ? 0.24 : 0.32)))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
           icons.forEach(([t, c], i) => this.haloText(t, x + w / 2 + (i - (icons.length - 1) / 2) * tile * 0.34, y + (big ? tile * 0.4 : w / 2), c));
         } else if (icons.length) {
-          ctx.fillStyle = p.lair ? "#ff7b72" : "#f2cc60";
+          ctx.fillStyle = p.lair ? T.lair : T.ping;
           ctx.fillRect(x + w / 2 - 1.5, y + w / 2 - 1.5, 3, 3);
         }
         if (big) {
           // Four lines: name · icons · forces (yours · enemy's) · code.
-          this.fitText(provinceTitle(seed, cx, cy), x + w / 2, y + tile * 0.17, w - 4, Math.max(9, Math.floor(tile * 0.18)), "rgba(230, 237, 243, 0.92)");
+          this.fitText(provinceTitle(seed, cx, cy), x + w / 2, y + tile * 0.17, w - 4, Math.max(9, Math.floor(tile * 0.18)), rgba("text", 0.92));
           if (pu + eu > 0) {
             ctx.font = `800 ${Math.max(9, Math.floor(tile * 0.19))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
             const yy = y + tile * 0.63;
             if (pu && eu) {
-              this.haloText(short(pu), x + w * 0.28, yy, CONFIG.OWNER_COLORS.player);
-              this.haloText("·", x + w / 2, yy, "rgba(230, 237, 243, 0.7)");
-              this.haloText(short(eu), x + w * 0.72, yy, CONFIG.OWNER_COLORS.enemy);
+              this.haloText(short(pu), x + w * 0.28, yy, T.owner.player);
+              this.haloText("·", x + w / 2, yy, rgba("text", 0.7));
+              this.haloText(short(eu), x + w * 0.72, yy, T.owner.enemy);
             } else {
-              this.haloText(short(pu || eu), x + w / 2, yy, pu ? CONFIG.OWNER_COLORS.player : CONFIG.OWNER_COLORS.enemy);
+              this.haloText(short(pu || eu), x + w / 2, yy, pu ? T.owner.player : T.owner.enemy);
             }
           }
           ctx.font = `600 ${Math.max(8, Math.floor(tile * 0.14))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-          this.haloText(provinceName(cx, cy), x + w / 2, y + tile * 0.82, "rgba(139, 148, 158, 0.95)");
+          this.haloText(provinceName(cx, cy), x + w / 2, y + tile * 0.82, rgba("muted", 0.95));
         }
       }
     }
 
     // Origin and the main view's rectangle.
-    ctx.fillStyle = "#e6edf3";
+    ctx.fillStyle = T.text;
     ctx.beginPath();
     ctx.arc(toX(0.5), toY(0.5), Math.max(1.5, tile * 0.06), 0, Math.PI * 2);
     ctx.fill();
     if (view) {
-      ctx.strokeStyle = "rgba(230, 237, 243, 0.9)";
+      ctx.strokeStyle = rgba("text", 0.9);
       ctx.lineWidth = 1.5;
       ctx.strokeRect(toX(view.camX - view.viewW / 2), toY(view.camY - view.viewH / 2), (view.viewW / size) * tile, (view.viewH / size) * tile);
     }
     // Hover outline.
     if (this.hover) {
-      ctx.strokeStyle = "#ffffff";
+      ctx.strokeStyle = T.ink;
       ctx.lineWidth = 1;
       ctx.strokeRect(toX(this.hover.cx * size) + 0.5, toY(this.hover.cy * size) + 0.5, tile - 1, tile - 1);
     }

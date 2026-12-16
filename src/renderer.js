@@ -1,6 +1,7 @@
 // BoardRenderer: draws the board, towns, roads, borders, relics, dowsing cones and popups.
 import { CONFIG, provinceName } from "./config.js";
 import { provinceTitle, townName, relicName } from "./names.js";
+import { T, rgba } from "./theme.js";
 
 const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const rgbToHex = (rgb) => "#" + rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
@@ -10,21 +11,23 @@ const mixHex = (a, b, t) => {
   return rgbToHex(ca.map((v, i) => v + (cb[i] - v) * t));
 };
 
-// Precomputed colour ramp for the closed-tile density tint.
+// Colours derived from the theme (density ramp, pocket tints, defused-mine ink), rebuilt
+// whenever the theme changes. Read them through pal() at draw time.
 const DENSITY_LUT_SIZE = 64;
-const DENSITY_LUT = Array.from({ length: DENSITY_LUT_SIZE }, (_, i) => {
-  const stops = CONFIG.DENSITY_TINT;
-  const t = Math.pow(i / (DENSITY_LUT_SIZE - 1), CONFIG.DENSITY_TINT_GAMMA) * (stops.length - 1);
-  const k = Math.min(stops.length - 2, Math.floor(t));
-  return mixHex(stops[k], stops[k + 1], t - k);
-});
-
-const OPEN_BASE = "#161b22";
-const DEFUSED = {
-  clean: { ink: "#3fb950" }, // yours / clean
-  tainted: { ink: "#d29922" } // enemy's / tainted
-};
-const POCKET_FILLS = CONFIG.POCKET_COLORS.map((c) => mixHex(OPEN_BASE, c, CONFIG.POCKET_TINT_ALPHA));
+const derived = { version: -1, lut: [], pocketFills: [], defused: null };
+function pal() {
+  if (derived.version === T.version) return derived;
+  const stops = T.densityTint;
+  derived.lut = Array.from({ length: DENSITY_LUT_SIZE }, (_, i) => {
+    const t = Math.pow(i / (DENSITY_LUT_SIZE - 1), CONFIG.DENSITY_TINT_GAMMA) * (stops.length - 1);
+    const k = Math.min(stops.length - 2, Math.floor(t));
+    return mixHex(stops[k], stops[k + 1], t - k);
+  });
+  derived.pocketFills = T.pockets.map((c) => mixHex(T.openBase, c, CONFIG.POCKET_TINT_ALPHA));
+  derived.defused = { clean: { ink: T.good }, tainted: { ink: T.warn } }; // yours / clean, enemy's / tainted
+  derived.version = T.version;
+  return derived;
+}
 
 /**
  * Handles Canvas 2D rendering, camera projection, and swipe trajectory trails.
@@ -91,9 +94,9 @@ class BoardRenderer {
       ctx.font = p.quiet ? soft : loud;
       ctx.globalAlpha = (1 - life * life) * (p.quiet ? 0.5 : 1);
       ctx.lineWidth = p.quiet ? 2 : 3;
-      ctx.strokeStyle = "rgba(13, 17, 23, 0.9)";
+      ctx.strokeStyle = rgba("halo", 0.9);
       ctx.strokeText(p.text, x, y);
-      ctx.fillStyle = p.text === "+0" || p.text === "−1" ? "#8b949e" : p.text.endsWith("☠") ? "#e3b341" : "#7ee787";
+      ctx.fillStyle = p.text === "+0" || p.text === "−1" ? T.muted : p.text.endsWith("☠") ? T.warnText : T.goodText;
       ctx.fillText(p.text, x, y);
     }
     ctx.restore();
@@ -138,12 +141,12 @@ class BoardRenderer {
         const isHovered = this.hoverCell && this.hoverCell.gx === gx && this.hoverCell.gy === gy;
 
         if (state.revealed) {
-          let fill = OPEN_BASE;
+          let fill = T.openBase;
           if (state.exploded) {
-            fill = "#da3633";
+            fill = T.exploded;
           } else if (this.showClusters && world.mode === "kingdom") {
             const cluster = this.realm.clusters.get(this.realm.idAt(gx, gy));
-            if (cluster && cluster.color >= 0) fill = POCKET_FILLS[cluster.color];
+            if (cluster && cluster.color >= 0) fill = pal().pocketFills[cluster.color];
           }
           ctx.fillStyle = fill;
           ctx.beginPath();
@@ -162,7 +165,7 @@ class BoardRenderer {
           // Claimed mine: stays a raised (closed-looking) tile with a faint dot, so it
           // still reads as a mine and the numbers around it still add up.
           const t = Math.min(1, Math.max(0, (world.densityAt(gx, gy) - dStart) / dSpan));
-          ctx.fillStyle = DENSITY_LUT[Math.round(t * (DENSITY_LUT_SIZE - 1))];
+          ctx.fillStyle = pal().lut[Math.round(t * (DENSITY_LUT_SIZE - 1))];
           ctx.beginPath();
           ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.14));
           ctx.fill();
@@ -171,21 +174,21 @@ class BoardRenderer {
           // Known / defused mine: a closed tile with a thin ring (green = yours, amber = enemy's).
           // Kept subtle so towns claiming nearby do not pull the eye while sweeping.
           const t = Math.min(1, Math.max(0, (world.densityAt(gx, gy) - dStart) / dSpan));
-          const tint = DENSITY_LUT[Math.round(t * (DENSITY_LUT_SIZE - 1))];
-          ctx.fillStyle = isHovered && state.claimable ? mixHex(tint, "#3fb950", 0.18) : tint;
+          const tint = pal().lut[Math.round(t * (DENSITY_LUT_SIZE - 1))];
+          ctx.fillStyle = isHovered && state.claimable ? mixHex(tint, T.good, 0.18) : tint;
           ctx.beginPath();
           ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.14));
           ctx.fill();
           glyphs.push(state.clean ? -1 : -2, sx + tilePx / 2, sy + tilePx / 2);
         } else {
           const t = Math.min(1, Math.max(0, (world.densityAt(gx, gy) - dStart) / dSpan));
-          const tint = DENSITY_LUT[Math.round(t * (DENSITY_LUT_SIZE - 1))];
-          ctx.fillStyle = isHovered ? mixHex(tint, "#58a6ff", 0.12) : tint;
+          const tint = pal().lut[Math.round(t * (DENSITY_LUT_SIZE - 1))];
+          ctx.fillStyle = isHovered ? mixHex(tint, T.highlight, 0.12) : tint;
           ctx.beginPath();
           ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.14));
           ctx.fill();
 
-          ctx.strokeStyle = isHovered ? "#58a6ff" : "rgba(255, 255, 255, 0.06)";
+          ctx.strokeStyle = isHovered ? T.highlight : rgba("ink", 0.06);
           ctx.lineWidth = isHovered ? 1.5 : 1;
           ctx.stroke();
         }
@@ -193,7 +196,7 @@ class BoardRenderer {
         if (this.showSeams) {
           const lx = ((gx % CONFIG.CHUNK_SIZE) + CONFIG.CHUNK_SIZE) % CONFIG.CHUNK_SIZE;
           const ly = ((gy % CONFIG.CHUNK_SIZE) + CONFIG.CHUNK_SIZE) % CONFIG.CHUNK_SIZE;
-          ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+          ctx.strokeStyle = rgba("accent", 0.35);
           ctx.lineWidth = 1;
           if (lx === 0) {
             ctx.beginPath();
@@ -220,7 +223,7 @@ class BoardRenderer {
       const kind = glyphs[i];
       if (kind === -1 || kind === -2) {
         // Defused mine: hollow ring with a small core (green clean, amber tainted).
-        const look = kind === -1 ? DEFUSED.clean : DEFUSED.tainted;
+        const look = kind === -1 ? pal().defused.clean : pal().defused.tainted;
         ctx.globalAlpha = 0.7;
         ctx.strokeStyle = look.ink;
         ctx.lineWidth = Math.max(1, tilePx * 0.05);
@@ -229,22 +232,22 @@ class BoardRenderer {
         ctx.stroke();
         ctx.globalAlpha = 1;
       } else if (kind === -4) {
-        ctx.fillStyle = "rgba(139, 148, 158, 0.35)";
+        ctx.fillStyle = rgba("muted", 0.35);
         ctx.beginPath();
         ctx.arc(glyphs[i + 1], glyphs[i + 2], Math.max(1.5, tilePx * 0.11), 0, Math.PI * 2);
         ctx.fill();
       } else if (kind > 100) {
         ctx.globalAlpha = 0.5;
-        ctx.fillStyle = CONFIG.NUMBER_COLORS[kind - 100] || "#e6edf3";
+        ctx.fillStyle = T.numbers[kind - 100] || T.text;
         ctx.fillText(String(kind - 100), glyphs[i + 1], glyphs[i + 2] + 1);
         ctx.globalAlpha = 1;
       } else if (kind === 0) {
-        ctx.fillStyle = "#ffffff";
+        ctx.fillStyle = T.ink;
         ctx.beginPath();
         ctx.arc(glyphs[i + 1], glyphs[i + 2], tilePx * 0.24, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.fillStyle = CONFIG.NUMBER_COLORS[kind] || "#e6edf3";
+        ctx.fillStyle = T.numbers[kind] || T.text;
         ctx.fillText(String(kind), glyphs[i + 1], glyphs[i + 2] + 1);
       }
     }
@@ -256,7 +259,7 @@ class BoardRenderer {
       // Active lairs: pulsing amber halo until their chunk is cleared.
       const pulse = 0.5 + 0.5 * Math.sin(now / 260);
       ctx.save();
-      ctx.strokeStyle = `rgba(227, 179, 65, ${0.5 + 0.45 * pulse})`;
+      ctx.strokeStyle = rgba("warnText", 0.5 + 0.45 * pulse);
       ctx.lineWidth = Math.max(2, tilePx * 0.1);
       for (let i = 0; i < lairs.length; i += 2) {
         ctx.beginPath();
@@ -303,7 +306,7 @@ class BoardRenderer {
       for (const [cx, cy] of CONFIG.HEARTLAND) {
         const st = this.heartStatus(cx, cy);
         const color =
-          st === "clean" ? "rgba(63, 185, 80, 0.38)" : st === "tainted" ? "rgba(210, 153, 34, 0.5)" : "rgba(139, 148, 158, 0.28)";
+          st === "clean" ? rgba("good", 0.38) : st === "tainted" ? rgba("warn", 0.5) : rgba("muted", 0.28);
         outline(cx, cy, 3, color, w, st === "open" ? [6, 6] : []);
       }
     }
@@ -311,7 +314,7 @@ class BoardRenderer {
     const assist = this.assistTarget && this.assistTarget();
     if (assist && !labelsOnly) {
       ctx.lineDashOffset = -performance.now() / 60; // marching ants while the solver works
-      outline(assist.cx, assist.cy, 2, "rgba(56, 189, 248, 0.7)", w + 0.5, [5, 5]);
+      outline(assist.cx, assist.cy, 2, rgba("accent", 0.7), w + 0.5, [5, 5]);
       ctx.lineDashOffset = 0;
     }
 
@@ -327,17 +330,17 @@ class BoardRenderer {
         if (!this.mustClear(cx, cy)) continue;
         const chunk = world.chunks.get(`${cx},${cy}`);
         const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 400);
-        if (!labelsOnly) outline(cx, cy, 1, `rgba(248, 81, 73, ${0.35 + 0.2 * pulse})`, w, []);
+        if (!labelsOnly) outline(cx, cy, 1, rgba("danger", 0.35 + 0.2 * pulse), w, []);
         if (labelsOnly && tilePx >= 10) {
           const label = `☠ ${provinceTitle(this.world.seed, cx, cy)} · ${chunk.safeLeft} left`;
           const x = toX(cx * size) + 8;
           const y = toY(cy * size) + 6;
           const tw = ctx.measureText(label).width;
-          ctx.fillStyle = "rgba(13, 17, 23, 0.88)"; // solid enough to read over numbers
+          ctx.fillStyle = rgba("halo", 0.88); // solid enough to read over numbers
           ctx.beginPath();
           ctx.roundRect(x - 4, y - 2, tw + 8, Math.max(13, tilePx * 0.32) + 4, 5);
           ctx.fill();
-          ctx.fillStyle = "rgba(255, 123, 114, 0.85)";
+          ctx.fillStyle = rgba("lair", 0.85);
           ctx.fillText(label, x, y);
         }
       }
@@ -363,7 +366,7 @@ class BoardRenderer {
     ctx.font = `600 ${Math.max(10, Math.floor(tilePx * 0.34))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillStyle = "rgba(56, 189, 248, 0.6)";
+    ctx.fillStyle = rgba("accent", 0.6);
     for (let cy = Math.floor(minGy / size); cy <= Math.floor(maxGy / size); cy++) {
       for (let cx = Math.floor(minGx / size); cx <= Math.floor(maxGx / size); cx++) {
         if (this.mustClear(cx, cy)) continue;
@@ -390,9 +393,9 @@ class BoardRenderer {
       const y = (p.gy + 0.5 - camY) * tilePx + height / 2;
       const a = (p.sector * Math.PI) / 8;
       const g = ctx.createRadialGradient(x, y, tilePx * 0.5, x, y, reach);
-      g.addColorStop(0, "rgba(255, 215, 90, 0.16)");
-      g.addColorStop(0.35, "rgba(255, 215, 90, 0.07)");
-      g.addColorStop(1, "rgba(255, 215, 90, 0)");
+      g.addColorStop(0, rgba("gold", 0.16));
+      g.addColorStop(0.35, rgba("gold", 0.07));
+      g.addColorStop(1, rgba("gold", 0));
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.moveTo(x, y);
@@ -400,7 +403,7 @@ class BoardRenderer {
       ctx.closePath();
       ctx.fill();
       // Edges, faint and dotted, so overlapping cones stay readable.
-      ctx.strokeStyle = "rgba(255, 215, 90, 0.28)";
+      ctx.strokeStyle = rgba("gold", 0.28);
       ctx.lineWidth = Math.max(1, tilePx * 0.03);
       ctx.setLineDash([Math.max(2, tilePx * 0.1), Math.max(4, tilePx * 0.25)]);
       for (const e of [a - half, a + half]) {
@@ -412,7 +415,7 @@ class BoardRenderer {
       ctx.setLineDash([]);
       // The spot itself: a small gold diamond.
       const r = tilePx * 0.22;
-      ctx.fillStyle = "rgba(255, 215, 90, 0.85)";
+      ctx.fillStyle = rgba("gold", 0.85);
       ctx.beginPath();
       ctx.moveTo(x, y - r);
       ctx.lineTo(x + r, y);
@@ -434,7 +437,7 @@ class BoardRenderer {
       if (r.gx < minGx || r.gx > maxGx || r.gy < minGy || r.gy > maxGy) continue;
       const held = world.relicHeld(r);
       // Thin dotted ring: brighter and denser while held, faint and sparse while not.
-      ctx.strokeStyle = held ? "rgba(255, 215, 90, 0.85)" : "rgba(255, 215, 90, 0.4)";
+      ctx.strokeStyle = held ? rgba("gold", 0.85) : rgba("gold", 0.4);
       ctx.setLineDash(held ? [dot, Math.max(2, tilePx * 0.08)] : [dot, Math.max(3, tilePx * 0.16)]);
       ctx.beginPath();
       ctx.arc((r.gx + 0.5 - camX) * tilePx + width / 2, (r.gy + 0.5 - camY) * tilePx + height / 2, tilePx * 0.44, 0, Math.PI * 2);
@@ -453,10 +456,10 @@ class BoardRenderer {
       const name = relicName(world.seed, r.gx, r.gy, world.goal);
       const x = (r.gx + 0.5 - camX) * tilePx + width / 2;
       const y = (r.gy + 0.5 - camY) * tilePx + height / 2 - tilePx * 0.5;
-      ctx.strokeStyle = "rgba(13, 17, 23, 0.85)";
+      ctx.strokeStyle = rgba("halo", 0.85);
       ctx.lineWidth = 3;
       ctx.strokeText(name, x, y);
-      ctx.fillStyle = world.relicHeld(r) ? "#ffd75a" : "rgba(255, 215, 90, 0.7)";
+      ctx.fillStyle = world.relicHeld(r) ? T.gold : rgba("gold", 0.7);
       ctx.fillText(name, x, y);
     }
     ctx.restore();
@@ -482,10 +485,10 @@ class BoardRenderer {
     }
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.45)"; // casing
+    ctx.strokeStyle = rgba("shadow", 0.45); // casing
     ctx.lineWidth = Math.max(3, tilePx * 0.3);
     ctx.stroke();
-    ctx.strokeStyle = CONFIG.ROAD_COLOR;
+    ctx.strokeStyle = T.road;
     ctx.globalAlpha = 0.55;
     ctx.lineWidth = Math.max(1.5, tilePx * 0.16);
     ctx.stroke();
@@ -528,9 +531,9 @@ class BoardRenderer {
     };
 
     ctx.save();
-    if (sel) strokeRoads(sel, targets, "rgba(165, 214, 255, 0.7)");
+    if (sel) strokeRoads(sel, targets, rgba("select", 0.7));
     if (threat && helpers.length) {
-      strokeRoads(threat, new Set(helpers.map((v) => v.id)), force > threat.units ? "rgba(63, 185, 80, 0.8)" : "rgba(255, 123, 114, 0.8)");
+      strokeRoads(threat, new Set(helpers.map((v) => v.id)), force > threat.units ? rgba("good", 0.8) : rgba("lair", 0.8));
     }
 
     ctx.font = `800 ${Math.max(9, Math.floor(r * 1.05))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
@@ -540,8 +543,8 @@ class BoardRenderer {
       if (v.gx < minGx - 1 || v.gx > maxGx + 1 || v.gy < minGy - 1 || v.gy > maxGy + 1) continue;
       const x = toX(v.gx);
       const y = toY(v.gy);
-      ctx.fillStyle = CONFIG.OWNER_COLORS[v.owner];
-      ctx.strokeStyle = "#0d1117";
+      ctx.fillStyle = T.owner[v.owner];
+      ctx.strokeStyle = T.halo;
       ctx.lineWidth = Math.max(1.5, tilePx * 0.07);
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -549,7 +552,7 @@ class BoardRenderer {
       ctx.stroke();
       if (v.owner === "neutral" && this.world.isTainted(v.cx, v.cy)) {
         // Festering: undecided, but its chunk was hit.
-        ctx.strokeStyle = CONFIG.OWNER_COLORS.enemy;
+        ctx.strokeStyle = T.owner.enemy;
         ctx.lineWidth = Math.max(1.5, tilePx * 0.09);
         ctx.beginPath();
         ctx.arc(x, y, r - ctx.lineWidth / 2, 0, Math.PI * 2);
@@ -557,7 +560,7 @@ class BoardRenderer {
       }
       const helping = threat && helpers.includes(v);
       if ((sel && (v.id === sel.id || targets.has(v.id))) || helping) {
-        ctx.strokeStyle = sel && v.id === sel.id ? "#ffffff" : helping ? "#3fb950" : "#a5d6ff";
+        ctx.strokeStyle = sel && v.id === sel.id ? T.ink : helping ? T.good : T.select;
         ctx.lineWidth = Math.max(1.5, tilePx * 0.08);
         ctx.setLineDash(sel && v.id === sel.id ? [] : [4, 3]);
         ctx.beginPath();
@@ -566,7 +569,7 @@ class BoardRenderer {
         ctx.setLineDash([]);
       }
       if (tilePx >= 14) {
-        ctx.fillStyle = "#0d1117";
+        ctx.fillStyle = T.halo;
         ctx.fillText(String(v.units), x, y + 1);
       }
     }
@@ -582,10 +585,10 @@ class BoardRenderer {
       const name = townName(this.world.seed, v.gx, v.gy);
       const x = toX(v.gx);
       const y = toY(v.gy) + r + Math.max(2, tilePx * 0.08);
-      ctx.strokeStyle = "rgba(13, 17, 23, 0.85)";
+      ctx.strokeStyle = rgba("halo", 0.85);
       ctx.lineWidth = 3;
       ctx.strokeText(name, x, y);
-      ctx.fillStyle = (sel && v.id === sel.id) || v.id === hovered ? "#ffffff" : "rgba(230, 237, 243, 0.8)";
+      ctx.fillStyle = (sel && v.id === sel.id) || v.id === hovered ? T.ink : rgba("text", 0.8);
       ctx.fillText(name, x, y);
     }
     ctx.textBaseline = "middle";
@@ -598,14 +601,14 @@ class BoardRenderer {
       ctx.font = `700 ${Math.max(11, Math.floor(tilePx * 0.4))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       const w = ctx.measureText(label).width + 12;
       const h = Math.max(16, tilePx * 0.55);
-      ctx.fillStyle = "rgba(13, 17, 23, 0.9)";
-      ctx.strokeStyle = !helpers.length ? "#8b949e" : win ? "#3fb950" : "#f85149";
+      ctx.fillStyle = rgba("halo", 0.9);
+      ctx.strokeStyle = !helpers.length ? T.muted : win ? T.good : T.danger;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.roundRect(x - w / 2, y - h / 2, w, h, 6);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = !helpers.length ? "#8b949e" : win ? "#7ee787" : "#ffa198";
+      ctx.fillStyle = !helpers.length ? T.muted : win ? T.goodText : T.badText;
       ctx.fillText(label, x, y + 1);
     }
     ctx.restore();
@@ -629,8 +632,8 @@ class BoardRenderer {
       const life = 1 - (now - p1.t) / CONFIG.TRAIL_TTL;
       if (life <= 0) continue;
 
-      ctx.strokeStyle = `rgba(56, 189, 248, ${life * 0.85})`;
-      ctx.shadowColor = "rgba(56, 189, 248, 0.9)";
+      ctx.strokeStyle = rgba("accent", life * 0.85);
+      ctx.shadowColor = rgba("accent", 0.9);
       ctx.shadowBlur = 12 * life;
       ctx.lineWidth = Math.max(2, 7 * life);
 
@@ -648,4 +651,4 @@ class BoardRenderer {
  * Context-aware pointer & wheel controller (swipe-reveal vs. pan vs. zoom).
  */
 
-export { hexToRgb, rgbToHex, mixHex, DENSITY_LUT_SIZE, DENSITY_LUT, OPEN_BASE, DEFUSED, POCKET_FILLS, BoardRenderer };
+export { hexToRgb, rgbToHex, mixHex, DENSITY_LUT_SIZE, BoardRenderer };

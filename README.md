@@ -58,6 +58,7 @@ Everything is in the URL, so a link is a challenge:
 | `ramp` | `gentle`, `normal`, `steep` — how fast density climbs towards 30% (the sandstorms: see [the ages](docs/LEGENDS.md#the-ages-of-the-sand)) |
 | `goal` | `0` (endless), `6`, `7`, `8` |
 | `start` | first click, e.g. `0_0`, applied on load |
+| `theme` | `night`, `desert`, `storm` — colours only; also in View settings, kept on the device |
 
 Example: `?seed=5XD&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=7&start=0_0`
 
@@ -101,6 +102,7 @@ npm run build      # optional production bundle
 | File | What it holds |
 |---|---|
 | `src/config.js` | settings, seeded hashing, province/cell notation |
+| `src/theme.js` | themes: every colour of the board and the page |
 | `src/world.js` | the infinite minefield in 16×16 chunks |
 | `src/grid.js` | grid helpers: lines, components, distance fields |
 | `src/realm.js` | towns, zones, roads, garrisons, the Sandborn, the kingdom tick |
