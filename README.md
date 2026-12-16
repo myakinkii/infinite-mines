@@ -6,6 +6,8 @@ and face the Sandborn your mistakes disturb. Every world comes from a seed, so
 the same seed is the same desert for everyone — which is what makes
 [legends](docs/LEGENDS.md) possible.
 
+100% vibe-coded. With great love and respect to the classic one.
+
 **Play:** https://myakinkii.github.io/infinite-mines/
 
 ## How it plays
