@@ -1,4 +1,4 @@
-# Legends
+# Legends of the Sandborn
 
 Hand-picked seeds with a story. Every legend starts at the origin (`start=0_0`) in Kingdom mode;
 the land, its towns, roads and names are fixed by the seed, so every player walks the same desert.
@@ -69,7 +69,7 @@ three more seals (Vak-Nathdam, San-Kishis, Va-Sihom).
 
 - **The crypts** — Shi-Bida (S4E1): the Seals of Kafak (H2), Vurmaas (D3), Kukran (F3) and Lashbokra (H4).
   Vurmaas and Kukran sit in a pocket walled by mines: only guesses reach them, and no town can be founded there —
-  they count while Shi-Bida is yours. The ancient town of **Shuze** stands beside them on every setting.
+  they count once Shi-Bida is cleared, as long as no possessed town stands there. The ancient town of **Shuze** stands beside them on every setting.
 - **Nal-Virak** — the Seal of Yaaran (S3E1 A11), just north of the crypts.
 - **The east** — the Seal of Doki (Lir-Dalal, S1E2 GG3, the nearest to the origin), the Seal of Kivak (Kam-Lata, N2E3 E9)
   and the Seal of Vuleno (Duk-Zimrus, N2E4 B9).

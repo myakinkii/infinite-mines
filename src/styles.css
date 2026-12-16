@@ -600,3 +600,9 @@ body.mapview-on .minimap { display: none; }
 }
 body.mapview-on .paused-badge { display: none; }
 body.paused .toast { bottom: calc(224px + env(safe-area-inset-bottom, 0px)); }
+button:disabled,
+button:disabled:hover {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.6);
+}

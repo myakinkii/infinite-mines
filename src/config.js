@@ -39,6 +39,7 @@ const CONFIG = {
   // (attack > collect > move), starting at the first click.
   TICK_MS: 3000,
   ASSIST_STEP_MS: 450, // the solver opens one cell (or one flood) per step: slow enough to watch
+  LAIR_BRIBE: 100, // kingdom: resources to pacify an active lair for good (tap it)
   ASSIST_FEE: 3,
   PING_FEE_STEP: 10, // kingdom: the n-th dowsing ping costs n × 10 resources (classic: free)
   PING_RADIUS: 192, // how far a ping searches for the nearest unopened relic (cells)

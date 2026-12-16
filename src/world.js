@@ -70,7 +70,7 @@ class ChunkWorld {
     if (this.rules !== "live" || this.mode !== "kingdom") return out;
     for (const chunk of this.chunks.values()) {
       if (chunk.disabled) continue;
-      for (const c of chunk.craters) out.push(c);
+      for (const c of chunk.craters) if (!c.pacified) out.push(c);
     }
     return out;
   }
@@ -79,7 +79,16 @@ class ChunkWorld {
     if (this.rules !== "live" || this.mode !== "kingdom") return false;
     const { cx, cy } = this.toChunkCoords(gx, gy);
     const chunk = this.chunks.get(this.chunkKey(cx, cy));
-    return !!chunk && !chunk.disabled && chunk.craters.some((c) => c.gx === gx && c.gy === gy);
+    return !!chunk && !chunk.disabled && chunk.craters.some((c) => c.gx === gx && c.gy === gy && !c.pacified);
+  }
+
+  /** Pays off the active lair at (gx, gy): it raids no more. Returns the crater or null. */
+  pacifyLair(gx, gy) {
+    if (!this.isActiveLair(gx, gy)) return null;
+    const { cx, cy } = this.toChunkCoords(gx, gy);
+    const crater = this.chunks.get(this.chunkKey(cx, cy)).craters.find((c) => c.gx === gx && c.gy === gy);
+    crater.pacified = true;
+    return crater;
   }
 
   drainHits() {
@@ -327,14 +336,15 @@ class ChunkWorld {
   relicHeld(r) {
     if (!this.relicCleared(r)) return false;
     if (this.mode !== "kingdom" || this.isOwnLand(r.gx, r.gy, "player")) return true;
-    // A relic walled into a pocket too small for a town (often a 7 or an 8) belongs to no zone:
-    // it counts while its province is yours (your towns there, no enemy town).
+    // A relic walled into a pocket too small for a town (always an 8, often a 7) belongs to no
+    // zone: it counts while no enemy town stands in its province. Dense provinces can have no
+    // town site at all, so requiring your own towns there could make such a relic unwinnable.
     const size = CONFIG.CHUNK_SIZE;
     return (
       this.landOwner !== null &&
       this.landOwner(r.gx, r.gy) === null &&
       this.provinceHolder !== null &&
-      this.provinceHolder(Math.floor(r.gx / size), Math.floor(r.gy / size)) === "player"
+      this.provinceHolder(Math.floor(r.gx / size), Math.floor(r.gy / size)) !== "enemy"
     );
   }
 

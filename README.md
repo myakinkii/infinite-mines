@@ -1,8 +1,8 @@
-# Infinite Mines
+# Endless Desert
 
 An endless, no-flag minesweeper that grows into a small desert kingdom.
 You sweep; your towns settle the land you open, gather what you harvest,
-and fight the lairs your mistakes awaken. Every world comes from a seed, so
+and face the Sandborn your mistakes disturb. Every world comes from a seed, so
 the same seed is the same desert for everyone — which is what makes
 [legends](docs/LEGENDS.md) possible.
 
@@ -19,13 +19,15 @@ the same seed is the same desert for everyone — which is what makes
   never by the order you open it. Each town rules the cells nearest to it, roads link touching
   zones, and garrisons grow with blank land. Claim known mines to harvest numbers into resources
   and reinforcements.
-- **Lairs.** Hitting a mine raids your nearest town and leaves a lair that keeps sending growing
-  waves until its province is cleared.
+- **The Sandborn.** Jinn of the sand. Hit a mine and you disturb them: they strike your nearest town
+  and keep coming from the breach in growing waves until its province is cleared. Towns they take
+  are possessed (amber) — exorcise them with your garrisons, or tap a breach and make an offering
+  (100 resources) so they withdraw for good.
 - **Relics.** Set a goal (6, 7 or 8) and collect that many cells showing that digit — Shrines,
   Seals or Crowns, each with a name. A relic counts once its province is cleared and it is yours
-  (inside your town's zone, or, if sealed in a pocket too small for a town, while its province has
-  your towns and no enemy one).
-- **The kingdom falls** when your four heartland provinces around the origin are lost.
+  (inside your town's zone, or, if sealed in a pocket too small for a town, while no possessed town
+  stands in its province).
+- **The kingdom falls** when the Sandborn possess all four heartland provinces around the origin.
 
 ### The dock
 
@@ -49,7 +51,7 @@ Everything is in the URL, so a link is a challenge:
 |---|---|
 | `seed` | up to 7 base-36 characters, e.g. `5XD` |
 | `mode` | `kingdom`, `classic` |
-| `rules` | `live` (towns act at once, hits raid) or `chunks` (decided when a province is cleared) |
+| `rules` | `live` (towns act at once, hits stir the Sandborn) or `chunks` (decided when a province is cleared) |
 | `density` | `intermediate` (15.6% at the origin) or `expert` (20.6%) |
 | `ramp` | `gentle`, `normal`, `steep` — how fast density climbs towards 30% |
 | `goal` | `0` (endless), `6`, `7`, `8` |
@@ -60,7 +62,7 @@ Example: `?seed=5XD&mode=kingdom&rules=live&density=intermediate&ramp=normal&goa
 Higher density only *adds* mines, so a harder setting is the same desert, more broken: towns on
 untouched land stay (with their names), others shrink or vanish, and new relics can appear.
 
-## Legends
+## Legends of the Sandborn
 
 [docs/LEGENDS.md](docs/LEGENDS.md) — named seeds with rumours and (spoiler) maps:
 *The Six Shrines*, *The Dragon's Lair*, *The Sealed Crypts*.
@@ -98,7 +100,7 @@ npm run build      # optional production bundle
 | `src/config.js` | settings, seeded hashing, province/cell notation |
 | `src/world.js` | the infinite minefield in 16×16 chunks |
 | `src/grid.js` | grid helpers: lines, components, distance fields |
-| `src/realm.js` | towns, zones, roads, garrisons, raids, the kingdom tick |
+| `src/realm.js` | towns, zones, roads, garrisons, the Sandborn, the kingdom tick |
 | `src/solver.js` | deduction-only solver (the 🧭 crew, click tags) |
 | `src/names.js` | seed-based names for provinces, towns and relics |
 | `src/minimap.js` | the province map |
@@ -106,6 +108,10 @@ npm run build      # optional production bundle
 | `src/input.js` | taps, swipes, pan and zoom |
 | `src/game.js` | the app: HUD, dock, loop, dowsing, logs |
 | `tools/legend-map.mjs` | legend maps (SVG) |
+| `tools/route-map.mjs` | routes: a simulated honest player walks or drops in to towns, cells or relics (SVG + JSON) |
+| `tools/seed-search.mjs` | seeds whose relics lie close to the origin |
+
+Agents answering players (routes, maps, seeds): see [AGENTS.md](AGENTS.md).
 
 ## License
 

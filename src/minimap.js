@@ -225,10 +225,10 @@ export function describeProvince(p, seed, cx, cy) {
   const parts = [`${provinceTitle(seed, cx, cy)} (${provinceName(cx, cy)})`];
   if (!p || !p.visited) parts.push("unexplored");
   else parts.push(p.solved ? "cleared" : `${Math.floor(p.cleared * 100)}% cleared`);
-  if (p && p.lair) parts.push("☠ lair");
+  if (p && p.lair) parts.push("☠ breach");
   const towns = (n) => `${n} town${n === 1 ? "" : "s"}`;
   if (p && p.player) parts.push(`yours ${p.playerUnits} in ${towns(p.player)}`);
-  if (p && p.enemy) parts.push(`enemy ${p.enemyUnits} in ${towns(p.enemy)}`);
+  if (p && p.enemy) parts.push(`Sandborn ${p.enemyUnits} in ${towns(p.enemy)}`);
   if (p && p.relics) parts.push(`★ ${p.held}/${p.relics} relic${p.relics === 1 ? "" : "s"} held`);
   return parts.join(" · ");
 }

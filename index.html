@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Infinite Stitched Minesweeper — Non-Flagging</title>
+  <title>Endless Desert</title>
+  <meta name="description" content="A no-flag minesweeper without edges that grows into a desert kingdom. Every seed is a desert of its own.">
   <link rel="stylesheet" href="src/styles.css" />
 </head>
 <body>
@@ -37,7 +38,7 @@
         <span class="stat-label">Time</span>
         <span class="stat-value" id="clockStat">0:00</span>
       </div>
-      <div class="stat kingdom-only" title="Settlements in cleared chunks: yours · enemy (undecided ones in uncleared chunks are not counted)">
+      <div class="stat kingdom-only" title="Towns: yours · possessed by the Sandborn (undecided ones in uncleared chunks are not counted)">
         <span class="stat-label">Towns</span>
         <span class="stat-value" id="townsStat">0·0</span>
       </div>
@@ -45,15 +46,15 @@
         <span class="stat-label">Army</span>
         <span class="stat-value own-army" id="armyStat">0</span>
       </div>
-      <div class="stat kingdom-only" title="Units in enemy towns (change over the last 15 s)">
-        <span class="stat-label">Enemy</span>
+      <div class="stat kingdom-only" title="Units of the Sandborn in possessed towns (change over the last 15 s)">
+        <span class="stat-label">Sandborn</span>
         <span class="stat-value foe-army" id="enemyStat">0</span>
       </div>
-      <div class="stat kingdom-only" id="lairsBox" title="Active lairs · size of the next wave (all lairs together) · seconds until it hits">
-        <span class="stat-label">Lairs</span>
+      <div class="stat kingdom-only" id="lairsBox" title="Open breaches · size of the next wave (all breaches together) · seconds until it strikes">
+        <span class="stat-label">Breaches</span>
         <span class="stat-value" id="lairsStat">0</span>
       </div>
-      <div class="stat kingdom-only" title="The 4 heartland provinces around the origin (N1W1 N1E1 / S1W1 S1E1): green = you hold a town there, amber = only enemy towns, grey = no towns yet">
+      <div class="stat kingdom-only" title="The 4 heartland provinces around the origin (N1W1 N1E1 / S1W1 S1E1): green = you hold a town there, amber = only possessed towns, grey = no towns yet">
         <span class="stat-label">Heartland</span>
         <span class="stat-value heart" id="heartStat"></span>
       </div>
@@ -83,7 +84,7 @@
   <div class="fallen" id="fallen">
     <div class="fallen-card">
       <h2>Your kingdom has fallen</h2>
-      <p>All four heartland chunks are in enemy hands.</p>
+      <p>The Sandborn possess all four heartland provinces.</p>
       <p class="fallen-stats" id="fallenStats"></p>
       <div class="fallen-actions">
         <button id="replayBtn" class="active">Replay this seed…</button>
@@ -106,8 +107,8 @@
           </select>
         </label>
         <label id="rulesRow">Rules
-          <select id="rulesSelect" title="Live: towns are yours at once, hits raid the nearest town. Chunks: towns are decided when their chunk is cleared.">
-            <option value="live" selected>Live — towns act at once, hits raid</option>
+          <select id="rulesSelect" title="Live: towns are yours at once, and a hit sends the Sandborn against the nearest town. Chunks: towns are decided when their chunk is cleared.">
+            <option value="live" selected>Live — towns act at once, hits stir the Sandborn</option>
             <option value="chunks">Chunks — decided when a chunk is cleared</option>
           </select>
         </label>
@@ -155,6 +156,21 @@
         <button id="clustersBtn" class="kingdom-only" title="Colour each town's zone of influence">Clusters: Off</button>
         <button id="seamsBtn" title="Show every chunk boundary (debug)">Seams: Off</button>
         <button id="mapBtn" title="Province map in the corner (key M)">Map: On</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="lairModal" role="dialog" aria-modal="true" aria-labelledby="lairTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="lairTitle">☠ Breach</h2>
+        <button class="modal-close" data-close aria-label="Close">✕</button>
+      </div>
+      <p id="lairText"></p>
+      <p class="victory-sub" id="lairNote"></p>
+      <div class="modal-actions">
+        <button data-close>Leave it</button>
+        <button id="lairPay" class="primary">Offer 100</button>
       </div>
     </div>
   </div>
@@ -237,13 +253,14 @@
           <dt>Tap / drag from a closed tile</dt><dd>Reveal (swipe to reveal a whole line)</dd>
           <dt>Drag from an open tile</dt><dd>Pan the board (also right / middle mouse, or hold Space)</dd>
           <dt>Scroll</dt><dd>Zoom</dd>
-          <dt>Goal (optional)</dt><dd>Open cells showing exactly the goal digit: they become relics (gold rings). Win by holding enough of them: a relic counts once its whole province is cleared — and, in Kingdom, only inside your towns' zones — or, for a relic walled into a pocket too small for a town, while its province has your towns and no enemy one (solid ring). You can keep playing after victory</dd>
+          <dt>Goal (optional)</dt><dd>Open cells showing exactly the goal digit: they become relics (gold rings). Win by holding enough of them: a relic counts once its whole province is cleared — and, in Kingdom, only inside your towns' zones — or, for a relic walled into a pocket too small for a town, while no possessed town stands in its province (solid ring). You can keep playing after victory</dd>
           <dt>Addresses</dt><dd>Provinces (16×16 chunks) are named by compass from the origin: S1E1 holds the origin, N1E1 is just north of it, S2W1 two south and one west. Inside a province, columns A–H then AA–HH, rows 1–16 from the top-left: the origin is S1E1 A1. Seams (⚙) shows the province names</dd>
           <dt class="kingdom-only">🧭 Solver</dt><dd class="kingdom-only">Tap it, then a province: it slowly opens every cell there that is provably safe, reading numbers across the border but never clicking outside or guessing. When it stops, the next move is yours. Tap 🧭 again to stop it. Each solver click costs 3 resources</dd>
           <dt class="kingdom-only">🔮 Dowse</dt><dd class="kingdom-only">With a goal set: tap it, then any spot. A gold cone shows the compass direction (one of 16) of the nearest unopened relic from there — no distance, so ping from a few places and see where the cones cross. Pings cost 10, 20, 30… resources</dd>
-          <dt>🗺 Map</dt><dd>The province map in the corner (key M, or View settings): each tile is a province — filled as it is cleared (green when done), framed green/amber by whoever has more units there, with a green/amber bar splitting the province's forces (numbers on big tiles), red ☠ for lairs, ★ relics. Click or drag it to move the view, scroll to zoom it, hover for details. While paused, 🗺 Map opens it full-screen (drag, pinch or scroll; tap a province to go there)</dd>
+          <dt>🗺 Map</dt><dd>The province map in the corner (key M, or View settings): each tile is a province — filled as it is cleared (green when done), framed green/amber by whoever has more units there, with a green/amber bar splitting the province's forces (numbers on big tiles), red ☠ for breaches, ★ relics. Click or drag it to move the view, scroll to zoom it, hover for details. While paused, 🗺 Map opens it full-screen (drag, pinch or scroll; tap a province to go there)</dd>
+          <dt class="kingdom-only">☠ The Sandborn</dt><dd class="kingdom-only">Jinn of the sand. Hit a mine and you disturb them: they break through there and strike your nearest town, then keep coming from the breach every 15 s, stronger each wave, until its province is cleared. A town they take is possessed (amber). Tap a breach to make an offering: 100 resources and they withdraw for good</dd>
           <dt>No flags</dt><dd>Mines are never marked: you keep them in your head</dd>
-          <dt>❚❚ Pause</dt><dd>Freezes the board (and in Kingdom the towns and lairs); you can still pan and zoom</dd>
+          <dt>❚❚ Pause</dt><dd>Freezes the board (and in Kingdom the towns and the Sandborn); you can still pan and zoom</dd>
         </dl>
       </section>
 
@@ -251,11 +268,11 @@
         <h3>Kingdom</h3>
         <dl>
           <dt>Towns</dt><dd>Founded on open pockets with blank cells; the coloured land around each is its zone</dd>
-          <dt>Tap an amber town</dt><dd>Attack with every green town on a road to it; bigger number wins</dd>
+          <dt>Tap a possessed (amber) town</dt><dd>Exorcise it with every green town on a road to it; bigger number wins</dd>
           <dt>Tap your town, then a neighbour</dt><dd>Move all but one unit along the road</dd>
           <dt>Tap a green-ringed mine</dt><dd>Claim it: the 2+ numbers around it become units</dd>
           <dt>Every 3 s</dt><dd>Towns collect, gather at the front and attack on their own</dd>
-          <dt>Hitting a mine</dt><dd>Raids the nearest town, then the crater sends stronger waves every 15 s until its chunk is cleared</dd>
+          <dt>Hitting a mine</dt><dd>Disturbs the Sandborn: they strike the nearest town, then come back from the breach in stronger waves every 15 s until its province is cleared</dd>
           <dt>Upkeep</dt><dd>Green towns lose 1 unit every 15 s, except in fully cleared chunks where all towns are yours: keep sweeping</dd>
           <dt>The fall</dt><dd>Lose every town in the 4 heartland chunks around the origin and the kingdom falls</dd>
         </dl>

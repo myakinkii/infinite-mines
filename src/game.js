@@ -32,6 +32,11 @@ class GameApp {
       pauseBtn: document.getElementById("pauseBtn"),
       assistBtn: document.getElementById("assistBtn"),
       pingBtn: document.getElementById("pingBtn"),
+      lairModal: document.getElementById("lairModal"),
+      lairTitle: document.getElementById("lairTitle"),
+      lairText: document.getElementById("lairText"),
+      lairNote: document.getElementById("lairNote"),
+      lairPay: document.getElementById("lairPay"),
       pingBadge: document.getElementById("pingBadge"),
       clockStat: document.getElementById("clockStat"),
       resourcesBox: document.getElementById("resourcesBox"),
@@ -153,6 +158,7 @@ class GameApp {
     this.ui.settingsBtn.addEventListener("click", () => this.openModal(this.ui.settingsModal));
     this.ui.seedBox.addEventListener("click", () => this.copySeed());
     this.setupMinimap();
+    this.ui.lairPay.addEventListener("click", () => this.payLair());
     this.setupMapView();
     this.ui.seamsBtn.addEventListener("click", () => {
       this.renderer.showSeams = !this.renderer.showSeams;
@@ -455,7 +461,7 @@ class GameApp {
   // Events: ["r", x, y, tag] tap reveal · ["l", x0, y0, x1, y1, tags] swipe segment · ["c", x, y] claim ·
   // (tags, see clickTag: s first click · d deducible · g guess · b blind · m provable mine)
   // ["A", "S1E1"] solver asked to sweep a province · ["a", x, y, fee] solver click ·
-  // ["p", x, y, fee] dowsing ping ·
+  // ["p", x, y, fee] dowsing ping · ["b", x, y, fee] lair bribed ·
   // ["k", town] attack · ["m", from, to] move ·
   // ["u"] reveal processing (towns, raids) · ["t"] kingdom tick (3 s).
   newLog() {
@@ -512,6 +518,11 @@ class GameApp {
         out = this.realm.move(ev[1], ev[2]);
         break;
       case "A": // the player asked the solver to sweep this province: a marker, changes nothing
+        break;
+      case "b": // bribe: pay to pacify the active lair at (x, y)
+        if (w.balance < (ev[3] || 0)) return null;
+        out = w.pacifyLair(ev[1], ev[2]);
+        if (out) w.spent += ev[3] || 0;
         break;
       case "p": {
         // Dowsing ping from (x, y): a compass cone towards the nearest unopened relic.
@@ -630,7 +641,7 @@ class GameApp {
         if (ev.captured && ev.side === "player") won++;
       }
     }
-    if (lost) this.flashToast(`🔥 The enemy took ${this.townList([...lostIn])}!`, "danger", 2200);
+    if (lost) this.flashToast(`👁 ${this.townList([...lostIn])} ${lostIn.size === 1 ? "is" : "are"} possessed by the Sandborn now`, "danger", 2400);
     else if (won) this.flashToast(`🏰 Your armies took ${won} town${won === 1 ? "" : "s"}`, "success", 1600);
     const sel = r.selected !== null ? this.realm.get(r.selected) : null;
     if (sel && sel.owner !== "player") r.selected = null;
@@ -691,7 +702,7 @@ class GameApp {
         lostIn.add(townName(this.world.seed, t.gx, t.gy));
       }
     }
-    if (lost) this.flashToast(`🔥 A raid took ${this.townList([...lostIn])}!`, "danger", 2200);
+    if (lost) this.flashToast(`☠ The Sandborn burst out and possess ${this.townList([...lostIn])}!`, "danger", 2400);
     const sel = this.renderer.selected !== null ? this.realm.get(this.renderer.selected) : null;
     if (sel && sel.owner !== "player") this.renderer.selected = null;
     this.checkFall();
@@ -917,6 +928,37 @@ class GameApp {
     if (path.getAttribute("d") !== p) path.setAttribute("d", p);
   }
 
+  // ---- Lairs: tap an active one to buy peace ----
+  openLair(gx, gy) {
+    const w = this.world;
+    const size = CONFIG.CHUNK_SIZE;
+    const crater = w.activeLairs().find((c) => c.gx === gx && c.gy === gy);
+    const next = crater.bonus + ((crater.waves || 0) + 1) * CONFIG.LAIR_GROWTH;
+    const cost = CONFIG.LAIR_BRIBE;
+    const where = this.place(Math.floor(gx / size), Math.floor(gy / size));
+    this.ui.lairTitle.textContent = `☠ Breach at ${cellAddress(gx, gy)}`;
+    this.ui.lairText.textContent =
+      `The Sandborn you disturbed here strike your nearest town every ${CONFIG.LAIR_WAVE_EVERY_SEC}s — next wave ${next} strong, ` +
+      `growing each time — until ${where} is cleared. Make an offering of ${cost} resources and they withdraw for good.`;
+    const can = w.balance >= cost;
+    this.ui.lairPay.textContent = `Offer ${cost}`;
+    this.ui.lairPay.disabled = !can;
+    this.ui.lairNote.textContent = can ? `You have ${w.balance}.` : `You have ${w.balance} — not enough yet.`;
+    this.lairTarget = { gx, gy, cost };
+    this.openModal(this.ui.lairModal);
+  }
+
+  payLair() {
+    const t = this.lairTarget;
+    this.closeModal();
+    if (!t) return;
+    const done = this.act(["b", t.gx, t.gy, t.cost]);
+    if (!done) return this.flashToast("☠ This breach takes no offering now", "warn", 2000);
+    this.renderer.addPopup(t.gx, t.gy, `−${t.cost}`);
+    this.flashToast(`🕊 The Sandborn of ${cellAddress(t.gx, t.gy)} accept your offering (−${t.cost})`, "success", 2600);
+    this.syncHUD();
+  }
+
   // ---- Dowsing: point towards the nearest unopened relic from a chosen spot ----
   pingFee() {
     return this.world.mode === "kingdom" ? (this.world.pings.length + 1) * CONFIG.PING_FEE_STEP : 0;
@@ -1037,6 +1079,9 @@ class GameApp {
 
   handleTap(wx, wy) {
     if (this.world.mode !== "kingdom" || this.fallen) return;
+    const gx = Math.floor(wx);
+    const gy = Math.floor(wy);
+    if (this.world.isActiveLair(gx, gy)) return this.openLair(gx, gy);
     const v = this.settlementNear(wx, wy);
     const r = this.renderer;
     if (!v) {
@@ -1063,11 +1108,11 @@ class GameApp {
       if (result.captured) {
         r.addPopup(v.gx, v.gy, `${result.force}>${result.defenders}`);
         if (result.purified) {
-          this.flashToast(`🏰 ${this.place(v.cx, v.cy)} reconquered — it is clean again`, "success", 2400);
+          this.flashToast(`✨ ${this.place(v.cx, v.cy)} exorcised — it is clean again`, "success", 2400);
         }
       } else {
         r.addPopup(v.gx, v.gy, `${result.force}≤${result.defenders}`);
-        this.flashToast(`Attack repelled: ${result.force} vs ${result.defenders}`, "danger");
+        this.flashToast(`The exorcism failed: ${result.force} vs ${result.defenders}`, "danger");
       }
       this.syncHUD();
       return;
@@ -1141,7 +1186,7 @@ class GameApp {
     const what = solved.length === 1 ? `${names[0]} cleared` : `${names.slice(0, 3).join(", ")}${solved.length > 3 ? "…" : ""} cleared`;
     if (live) {
       const lairs = solved.reduce((n, c) => n + this.world.chunks.get(`${c.cx},${c.cy}`).craters.length, 0);
-      const tail = lairs ? ` · ${plural(lairs, "lair")} silenced` : "";
+      const tail = lairs ? ` · ${lairs === 1 ? "a breach" : lairs + " breaches"} closed` : "";
       this.flashToast(`🛡️ ${what} — ${plural(mines, "mine")} disabled${tail}`, "success", 2400);
     } else if (!kingdom) {
       const tail = clean.length === solved.length ? "clean" : clean.length === 0 ? "after a hit" : `${clean.length} clean`;
@@ -1150,8 +1195,8 @@ class GameApp {
       const towns = green ? `, ${plural(green, "settlement")} joined you` : "";
       this.flashToast(`🛡️ ${what} clean — ${plural(mines, "mine")} to claim${towns}`, "success", 2600);
     } else {
-      const bonus = enemyBonus ? ` (+${enemyBonus} from craters)` : "";
-      const towns = amber ? `${plural(amber, "settlement")} to conquer${bonus}` : "no settlement to conquer";
+      const bonus = enemyBonus ? ` (+${enemyBonus} from breaches)` : "";
+      const towns = amber ? `${plural(amber, "possessed settlement")} to exorcise${bonus}` : "nothing to exorcise";
       const extra = cleanMines ? ` · ${plural(cleanMines, "mine")} to claim elsewhere` : "";
       this.flashToast(`⚔️ ${what} after a hit — ${towns}${extra}`, "warn", 2800);
     }
@@ -1166,7 +1211,7 @@ class GameApp {
     const w = this.world;
     this.ui.fallenStats.innerHTML =
       `Seed <b>${formatSeed(w.seed)}</b> · cleared ${w.clearedCount} · solved ${w.solvedChunks} · ` +
-      `resources ${w.claimedTotal} · enemy harvest ${w.enemyHarvest} · ` +
+      `resources ${w.claimedTotal} · Sandborn harvest ${w.enemyHarvest} · ` +
       `lasted ${this.ui.clockStat.textContent}`;
     this.ui.fallen.classList.add("show");
   }

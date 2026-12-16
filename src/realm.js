@@ -405,7 +405,8 @@ class Realm {
       events.push({ kind: "collect", side: c.owner, town: c.id, spot, value: res.value, gains });
     }
 
-    // 3. Move: idle towns behind the front send spare units one road forward.
+    // 3. Move: idle towns behind the front send half their units one road forward
+    //    (the rest hold the town, so garrisons don't chase each other in circles).
     const front = { player: this.frontDistance("player"), enemy: this.frontDistance("enemy") };
     for (const c of towns) {
       if (busy.has(c.id) || snap.get(c.id) < 2) continue;
@@ -416,7 +417,7 @@ class Realm {
         .filter((id) => this.get(id).owner === c.owner && dist.get(id) === d - 1)
         .sort((a, b) => a - b)[0];
       if (next === undefined) continue;
-      const sent = Math.min(snap.get(c.id), c.units) - 1;
+      const sent = Math.floor(Math.min(snap.get(c.id), c.units) / 2);
       if (sent < 1) continue;
       c.units -= sent;
       this.get(next).units += sent;

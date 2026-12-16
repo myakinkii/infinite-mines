@@ -352,7 +352,7 @@ class BoardRenderer {
     if (world.mode !== "kingdom") return false;
     const chunk = world.chunks.get(`${cx},${cy}`);
     if (!chunk || chunk.disabled) return false;
-    return world.rules === "live" ? chunk.craters.length > 0 : chunk.tainted;
+    return world.rules === "live" ? chunk.craters.some((c) => !c.pacified) : chunk.tainted;
   }
 
   // Seams view: each province's name in its top-left corner (lair provinces carry it in their red label).
