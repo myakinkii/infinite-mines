@@ -920,9 +920,12 @@ class Realm {
       }
     }
     // New towns: the sites (seats of blank regions opened in this update) inside the pocket.
+    // (dropCluster above cleared seatAt for the old towns, so their seats are checked here:
+    // a town founded earlier in this same update must not be founded twice.)
+    const seated = new Set(seeds.map((s) => s.li));
     for (const k of sites) {
       const li = comp.index.get(k);
-      if (li !== undefined && !this.seatAt.has(k)) seeds.push({ id: 0, li, prev: null, pinned: true });
+      if (li !== undefined && !this.seatAt.has(k) && !seated.has(li)) seeds.push({ id: 0, li, prev: null, pinned: true });
     }
     seeds.sort((p, q) => (p.id || Infinity) - (q.id || Infinity) || p.li - q.li); // old towns first, stable
     const isTown = seeds.length > 0;

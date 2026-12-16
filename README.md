@@ -1,4 +1,4 @@
-# Endless Desert
+# Infinite Sands
 
 An endless, no-flag minesweeper that grows into a small desert kingdom.
 You sweep; your towns settle the land you open, gather what you harvest,
@@ -55,7 +55,7 @@ Everything is in the URL, so a link is a challenge:
 | `mode` | `kingdom`, `classic` |
 | `rules` | `live` (towns act at once, hits stir the Sandborn) or `chunks` (decided when a province is cleared) |
 | `density` | `intermediate` (15.6% at the origin) or `expert` (20.6%) |
-| `ramp` | `gentle`, `normal`, `steep` — how fast density climbs towards 30% |
+| `ramp` | `gentle`, `normal`, `steep` — how fast density climbs towards 30% (the sandstorms: see [the ages](docs/LEGENDS.md#the-ages-of-the-sand)) |
 | `goal` | `0` (endless), `6`, `7`, `8` |
 | `start` | first click, e.g. `0_0`, applied on load |
 
@@ -67,7 +67,8 @@ untouched land stay (with their names), others shrink or vanish, and new relics 
 ## Legends of the Sandborn
 
 [docs/LEGENDS.md](docs/LEGENDS.md) — named seeds with rumours and (spoiler) maps:
-*The Six Shrines*, *The Dragon's Lair*, *The Sealed Crypts*.
+*The Six Shrines*, *The Dragon's Lair*, *The Sealed Crypts*, *The Eight Crowns* —
+and how the desert changes from age to age (each difficulty setting is the same desert, later).
 
 Maps are drawn with the game's own code:
 

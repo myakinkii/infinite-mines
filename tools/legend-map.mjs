@@ -10,6 +10,14 @@
 // tracks. Ancient towns (present on all six difficulty settings) are gold and named;
 // relics (cells showing the goal digit) are gold stars with their names, ringed when sealed
 // (in a pocket too small for a town).
+//
+// Ages (--ages 1, the default): density is time. Every cell has a fixed roll from the seed and
+// is a mine once the density there passes it, so a harder setting is the same desert later on.
+// Intermediate/gentle is the first age (lowest density everywhere), Expert/steep the last.
+// The map then also shows: towns that are gone by the last age (dashed), ruins of first-age
+// towns whose land holds no town now (with their old names), oases (small blank pockets that
+// never held a town), and for each relic its history at that cell ("a Seal before"), plus
+// relics of earlier ages that are lost now (buried, or evolved past the goal digit).
 import fs from "fs";
 import path from "path";
 import { CONFIG, provinceName, cellAddress } from "../src/config.js";
@@ -21,7 +29,7 @@ import { provinceTitle, townName, relicName } from "../src/names.js";
 const DENSITIES = { intermediate: 0.15625, expert: 0.20625 };
 
 function args() {
-  const a = { seed: "5XD", density: "intermediate", ramp: "normal", goal: 7, radius: 64, title: "", out: "", cell: 6 };
+  const a = { seed: "5XD", density: "intermediate", ramp: "normal", goal: 7, radius: 64, title: "", out: "", cell: 6, ages: 1, "ruin-names": 0 };
   const v = process.argv.slice(2);
   for (let i = 0; i < v.length; i += 2) {
     const k = v[i].replace(/^--/, "");
@@ -39,13 +47,21 @@ function makeWorld(seed, density, ramp, goal) {
   return w;
 }
 
-// Town seats of blank regions within the square, on one setting (towns come from regions).
-function seatsFor(seed, density, ramp, R) {
+const SETTINGS = [];
+for (const d of Object.keys(DENSITIES)) for (const r of ["gentle", "normal", "steep"]) SETTINGS.push([d, r]);
+const RELIC_KIND = { 6: "Shrine", 7: "Seal", 8: "Crown" };
+
+// Blank regions within the square on one setting: town seats, the cells of town regions
+// (cell -> region index), and the small pockets that are too small for a town.
+function regionsFor(seed, density, ramp, R) {
   const w = makeWorld(seed, density, ramp, 0);
   const realm = new Realm(w);
   const blank = (x, y) => !w.mineAt(x, y) && NEIGHBORS_8.every(([dx, dy]) => !w.mineAt(x + dx, y + dy));
   const seen = new Set();
   const seats = new Set();
+  const townCell = new Map();
+  const pockets = [];
+  let nTown = 0;
   for (let y = -R; y <= R; y++) {
     for (let x = -R; x <= R; x++) {
       const k = packCell(x, y);
@@ -63,10 +79,14 @@ function seatsFor(seed, density, ramp, R) {
           }
         }
       }
-      if (region.length >= CONFIG.TOWN_MIN_BLANKS) for (const s of realm.regionSeats(region)) seats.add(s);
+      if (region.length >= CONFIG.TOWN_MIN_BLANKS) {
+        for (const s of realm.regionSeats(region)) seats.add(s);
+        for (const c of region) townCell.set(c, nTown);
+        nTown++;
+      } else pockets.push(region);
     }
   }
-  return seats;
+  return { w, seats, townCell, pockets };
 }
 
 function main() {
@@ -89,11 +109,16 @@ function main() {
   }
   realm.update(w.drainRevealed());
 
-  const ancient = (() => {
-    const sets = [];
-    for (const d of Object.keys(DENSITIES)) for (const r of ["gentle", "normal", "steep"]) sets.push(seatsFor(seed, d, r, R));
-    return new Set([...sets[0]].filter((k) => sets.every((set) => set.has(k))));
-  })();
+  const ages = SETTINGS.map(([d, r]) => ({ d, r, ...regionsFor(seed, d, r, R) }));
+  const ancient = new Set([...ages[0].seats].filter((k) => ages.every((g) => g.seats.has(k))));
+  const firstAge = ages[0];
+  const lastAge = ages[ages.length - 1];
+  const nowAge = ages.find((g) => g.d === a.density && g.r === a.ramp);
+  const unpack = (k) => { const x = Math.round(k / 1048576); return [x, k - x * 1048576]; };
+  const digitIn = (g, x, y) => (g.w.mineAt(x, y) ? -1 : NEIGHBORS_8.reduce((n, [dx, dy]) => n + (g.w.mineAt(x + dx, y + dy) ? 1 : 0), 0));
+  // the ages as they passed at one cell: every setting, by the density there
+  const timeline = (x, y) => ages.map((g) => ({ g, dens: g.w.densityAt(x, y), digit: digitIn(g, x, y) })).sort((p, q) => p.dens - q.dens || SETTINGS.indexOf([p.g.d, p.g.r]) - SETTINGS.indexOf([q.g.d, q.g.r]));
+  const densNow = (x, y) => w.densityAt(x, y);
 
   const inside = (x, y) => Math.abs(x) <= R && Math.abs(y) <= R;
   // Labels: placed greedily (above, below, right, left of the point, then further out),
@@ -119,7 +144,7 @@ function main() {
   const margin = 28;
   const size = (2 * R + 1) * s;
   const W = size + 2 * margin;
-  const H = size + 2 * margin + 46;
+  const H = size + 2 * margin + 46 + (a.ages ? 18 : 0);
   const X = (gx) => margin + (gx + R) * s;
   const Y = (gy) => margin + 40 + (gy + R) * s;
   const out = [];
@@ -187,14 +212,46 @@ function main() {
   // Towns: dots; ancient towns gold and named.
   const towns = [];
   const townLabels = [];
+  let nFading = 0;
+  const nowRegions = new Map();
+  for (const [c, i] of nowAge.townCell) { if (!nowRegions.has(i)) nowRegions.set(i, []); nowRegions.get(i).push(c); }
+  // Ruins: first-age town regions with no town land now, marked at their old seats.
+  const ruins = [];
+  const oases = [];
+  if (a.ages) {
+    const byRegion = new Map();
+    for (const [c, i] of firstAge.townCell) { if (!byRegion.has(i)) byRegion.set(i, []); byRegion.get(i).push(c); }
+    const isNowTownLand = (c) => nowAge.townCell.has(c);
+    for (const cells of byRegion.values()) {
+      if (cells.some(isNowTownLand)) continue;
+      for (const seat of firstAge.seats) if (cells.includes(seat)) { const [x, y] = unpack(seat); if (inside(x, y)) ruins.push({ x, y, name: townName(seed, x, y), buried: w.mineAt(x, y) }); }
+    }
+    // Oases: small blank pockets now that never were town land.
+    for (const p of nowAge.pockets) if (!p.some((c) => firstAge.townCell.has(c))) { const [x, y] = unpack(p[0]); if (inside(x, y)) oases.push({ x, y, n: p.length }); }
+    const glyphs = [];
+    for (const o of oases) glyphs.push(`<circle cx="${X(o.x) + s / 2}" cy="${Y(o.y) + s / 2}" r="${s * (0.45 + 0.12 * o.n)}" fill="#3f8fc4" stroke="#e9f6ff" stroke-width="0.8"/>`);
+    for (const r of ruins) {
+      const cx = X(r.x) + s / 2, cy = Y(r.y) + s / 2, h = s * 0.75;
+      glyphs.push(`<path d="M${cx - h} ${cy + h}V${cy - h * 0.2}L${cx - h * 0.3} ${cy - h}V${cy + h}M${cx + h * 0.2} ${cy + h}V${cy - h * 0.5}L${cx + h} ${cy}V${cy + h}" fill="none" stroke="#5a3a1a" stroke-width="1.3" stroke-opacity="${r.buried ? 0.45 : 0.9}"/>`);
+    }
+    out.push(glyphs.join(""));
+  }
   for (const t of realm.settlements()) {
     if (!inside(t.gx, t.gy)) continue;
     const old = ancient.has(packCell(t.gx, t.gy));
     const cx = X(t.gx) + s / 2;
     const cy = Y(t.gy) + s / 2;
+    // fading: none of this town's land is still a town region in the last age
+    let fading = false;
+    if (a.ages && !old) {
+      const ri = nowAge.townCell.get(packCell(t.gx, t.gy));
+      const cells = ri === undefined ? [packCell(t.gx, t.gy)] : nowRegions.get(ri);
+      fading = !cells.some((c) => lastAge.townCell.has(c));
+      if (fading) nFading++;
+    }
     towns.push(old
       ? `<circle cx="${cx}" cy="${cy}" r="${s * 0.95}" fill="#f6d36b" stroke="#6b3f10" stroke-width="1.4"/>`
-      : `<circle cx="${cx}" cy="${cy}" r="${s * 0.6}" fill="#fff4dc" stroke="#6b3f10" stroke-width="1"/>`);
+      : `<circle cx="${cx}" cy="${cy}" r="${s * 0.6}" fill="#fff4dc" stroke="#6b3f10" stroke-width="1"${fading ? ' stroke-dasharray="1.5 1.2"' : ""}/>`);
     if (old) townLabels.push([townName(seed, t.gx, t.gy), cx, cy]);
   }
   out.push(towns.join(""));
@@ -222,14 +279,55 @@ function main() {
       if (sealed) relics.push(`<circle cx="${cx}" cy="${cy}" r="${s * 1.8}" fill="none" stroke="#4a2a0c" stroke-width="1.2" stroke-dasharray="2 2"/>`);
       relics.push(`<polygon points="${star(cx, cy, s * 1.5)}" fill="#ffcf3f" stroke="#7a4a00" stroke-width="1"/>`);
       const name = relicName(seed, x, y, a.goal);
-      relicLabels.push([name, cx, cy]);
-      list.push({ name, at: cellAddress(x, y), sealed, r: Math.hypot(x + 0.5, y + 0.5) });
+      let note = "";
+      let story = "";
+      if (a.ages) {
+        // the cell's own timeline: every setting, ordered by the density here
+        const tl = timeline(x, y);
+        const here = densNow(x, y);
+        const kind = (dg) => (dg < 0 ? "buried" : RELIC_KIND[dg] || "sand");
+        const seq = [];
+        for (const q of tl) {
+          const k = Math.abs(q.dens - here) < 1e-12 ? `[${kind(q.digit)}]` : kind(q.digit);
+          if (seq.at(-1) !== k && seq.at(-1) !== `[${k}]` && `[${seq.at(-1)}]` !== k) seq.push(k);
+          else if (k.startsWith("[")) seq[seq.length - 1] = k;
+        }
+        story = seq.join(" → ");
+        const past = tl.filter((q) => q.dens < here - 1e-12).map((q) => kind(q.digit));
+        const future = tl.filter((q) => q.dens > here + 1e-12).map((q) => kind(q.digit));
+        const was = [...past].reverse().find((k) => k !== RELIC_KIND[a.goal]);
+        const will = future.find((k) => k !== RELIC_KIND[a.goal]);
+        const parts = [];
+        if (was) parts.push(was === "sand" ? "risen from the sand" : `once a ${was}`);
+        if (will) parts.push(will === "buried" ? "buried later" : `later a ${will}`);
+        note = parts.join(", ");
+      }
+      relicLabels.push([note ? `${name} (${note})` : name, cx, cy]);
+      list.push({ name, at: cellAddress(x, y), sealed, r: Math.hypot(x + 0.5, y + 0.5), story });
+    }
+  }
+  // Lost relics: cells that showed the goal digit in an earlier age (at that cell) but not now.
+  const lost = [];
+  if (a.ages) {
+    const seenLost = new Set();
+    for (const g of ages) {
+      for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
+        if (g.w.densityAt(x, y) >= densNow(x, y) - 1e-12 || seenLost.has(packCell(x, y))) continue;
+        if (digitIn(g, x, y) !== a.goal) continue;
+        const now = w.mineAt(x, y) ? -1 : w.countAdjacentMines(x, y);
+        if (now === a.goal) continue;
+        seenLost.add(packCell(x, y));
+        const cx = X(x) + s / 2, cy = Y(y) + s / 2;
+        relics.push(`<polygon points="${star(cx, cy, s * 1.2)}" fill="none" stroke="#7a4a00" stroke-width="1" stroke-dasharray="1.5 1.5" opacity="0.8"/>`);
+        lost.push({ name: relicName(seed, x, y, a.goal), at: cellAddress(x, y), fate: now < 0 ? "buried" : `became the ${relicName(seed, x, y, now)}`, r: Math.hypot(x + 0.5, y + 0.5) });
+      }
     }
   }
   out.push(relics.join(""));
   // Relic labels first (they matter most), then ancient towns.
   for (const [name, cx, cy] of relicLabels) place("relic", name, cx, cy, 10, s * 2);
   for (const [name, cx, cy] of townLabels) place("town", name, cx, cy, 9, s * 1.6);
+  if (a["ruin-names"]) for (const r of ruins) place("town", `ruins of ${r.name}`, X(r.x) + s / 2, Y(r.y) + s / 2, 8, s * 1.4);
   const layer = (kind, font, fill, halo) =>
     `<g font-family="Georgia, serif" ${font} text-anchor="middle" fill="none" stroke="${halo}" stroke-width="3" stroke-linejoin="round">${labels[kind].join("")}</g>` +
     `<g font-family="Georgia, serif" ${font} text-anchor="middle" fill="${fill}">${labels[kind].join("")}</g>`;
@@ -245,13 +343,31 @@ function main() {
   const title = a.title || `Seed ${a.seed.toUpperCase()}`;
   out.push(`<text x="${margin}" y="26" font-family="Georgia, serif" font-size="20" font-weight="bold" fill="#3a2208">${esc(title)}</text>`);
   out.push(`<text x="${W - margin}" y="26" font-family="Georgia, serif" font-size="11" fill="#5b3a1a" text-anchor="end">seed ${esc(a.seed.toUpperCase())} · ${a.density}/${a.ramp} · start 0,0 · ${list.length} relic${list.length === 1 ? "" : "s"} of ${a.goal}</text>`);
-  const key = `<g font-family="Georgia, serif" font-size="10" fill="#4a2a0c">` +
-    `<rect x="${margin}" y="${H - 22}" width="10" height="10" fill="#5fae8c"/><text x="${margin + 14}" y="${H - 13}">oasis</text>` +
-    `<circle cx="${margin + 66}" cy="${H - 17}" r="4" fill="#fff4dc" stroke="#6b3f10"/><text x="${margin + 74}" y="${H - 13}">town</text>` +
-    `<circle cx="${margin + 120}" cy="${H - 17}" r="5" fill="#f6d36b" stroke="#6b3f10"/><text x="${margin + 129}" y="${H - 13}">ancient town (every difficulty)</text>` +
-    `<polygon points="${star(margin + 300, H - 17, 6)}" fill="#ffcf3f" stroke="#7a4a00"/><text x="${margin + 310}" y="${H - 13}">relic</text>` +
-    `<circle cx="${margin + 356}" cy="${H - 17}" r="6" fill="none" stroke="#4a2a0c" stroke-dasharray="2 2"/><text x="${margin + 366}" y="${H - 13}">sealed</text>` +
-    `<line x1="${margin + 412}" y1="${H - 17}" x2="${margin + 436}" y2="${H - 17}" stroke="#8a5a2b" stroke-width="2" stroke-dasharray="5 3"/><text x="${margin + 440}" y="${H - 13}">road</text></g>`;
+  // Key: one row for the land, a second for the ages.
+  const ky = H - 13 - (a.ages ? 18 : 0);
+  const items = [
+    [`<rect x="0" y="-9" width="10" height="10" fill="#5fae8c"/>`, "blank land"],
+    [`<circle cx="4" cy="-4" r="4" fill="#fff4dc" stroke="#6b3f10"/>`, "town"],
+    [`<circle cx="5" cy="-4" r="5" fill="#f6d36b" stroke="#6b3f10"/>`, "ancient town (every age)"],
+    [`<polygon points="${star(5, -4, 6)}" fill="#ffcf3f" stroke="#7a4a00"/>`, "relic"],
+    [`<circle cx="6" cy="-4" r="6" fill="none" stroke="#4a2a0c" stroke-dasharray="2 2"/>`, "sealed"],
+    [`<line x1="0" y1="-4" x2="22" y2="-4" stroke="#8a5a2b" stroke-width="2" stroke-dasharray="5 3"/>`, "road", 26]
+  ];
+  const ageItems = [
+    [`<circle cx="4" cy="-4" r="4" fill="#fff4dc" stroke="#6b3f10" stroke-dasharray="1.5 1.2"/>`, "town gone by the last age"],
+    [`<path d="M0 1V-5L3 -9V1M6 1V-6L10 -3V1" fill="none" stroke="#5a3a1a" stroke-width="1.3"/>`, "ruins of a first-age town"],
+    [`<circle cx="4" cy="-4" r="4" fill="#3f8fc4"/>`, "oasis (never a town)"],
+    [`<polygon points="${star(5, -4, 6)}" fill="none" stroke="#7a4a00" stroke-dasharray="1.5 1.5"/>`, "relic of an earlier age, lost"]
+  ];
+  const row = (list, y) => {
+    let x = margin;
+    return list.map(([glyph, text, gw = 14]) => {
+      const g = `<g transform="translate(${x} ${y})">${glyph}<text x="${gw}" y="0">${text}</text></g>`;
+      x += gw + text.length * 5.4 + 16;
+      return g;
+    }).join("");
+  };
+  const key = `<g font-family="Georgia, serif" font-size="10" fill="#4a2a0c">${row(items, ky)}${a.ages ? row(ageItems, ky + 18) : ""}</g>`;
   out.push(key);
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H + 4}" viewBox="0 0 ${W} ${H + 4}">\n${out.join("\n")}\n</svg>\n`;
@@ -259,7 +375,12 @@ function main() {
   fs.writeFileSync(a.out, svg);
   list.sort((p, q) => p.r - q.r);
   console.log(`${a.out}: ${realm.settlements().length} towns (${ancient.size} ancient in the area), ${realm.edges.size} roads, ${list.length} relics`);
-  for (const r of list) console.log(`  ${r.name.padEnd(22)} ${r.at.padEnd(11)} ~${Math.round(r.r)} cells${r.sealed ? "  (sealed)" : ""}`);
+  for (const r of list) console.log(`  ${r.name.padEnd(22)} ${r.at.padEnd(11)} ~${Math.round(r.r)} cells${r.sealed ? "  (sealed)" : ""}${r.story ? `  ages: ${r.story}` : ""}`);
+  if (a.ages) {
+    console.log(`ages: ${ancient.size} ancient towns, ${nFading} towns gone by the last age, ${ruins.length} ruins of first-age towns, ${oases.length} oases`);
+    lost.sort((p, q) => p.r - q.r);
+    for (const l of lost) console.log(`  lost: ${l.name.padEnd(22)} ${l.at.padEnd(11)} ~${Math.round(l.r)} cells  ${l.fate}`);
+  }
 }
 
 main();
