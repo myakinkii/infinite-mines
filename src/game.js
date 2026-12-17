@@ -785,8 +785,8 @@ class GameApp {
         break;
       case "A": // the player asked the solver to sweep this province: a marker, changes nothing
         break;
-      case "b": // bribe: pay to pacify the active lair at (x, y)
-        if (w.balance < (ev[3] || 0)) return null;
+      case "b": // offering: pay to pacify the active lair at (x, y), at its current price
+        if ((ev[3] || 0) < w.offeringCost(ev[1], ev[2]) || w.balance < ev[3]) return null;
         out = w.pacifyLair(ev[1], ev[2]);
         if (out) w.spent += ev[3] || 0;
         break;
@@ -1216,16 +1216,17 @@ class GameApp {
     const size = CONFIG.CHUNK_SIZE;
     const crater = w.activeLairs().find((c) => c.gx === gx && c.gy === gy);
     const next = crater.bonus + ((crater.waves || 0) + 1) * CONFIG.LAIR_GROWTH;
-    const cost = CONFIG.LAIR_BRIBE;
+    const cost = w.offeringCost(gx, gy);
     const where = this.place(Math.floor(gx / size), Math.floor(gy / size));
     this.ui.lairTitle.textContent = `☠ Breach at ${cellAddress(gx, gy)}`;
     this.ui.lairText.textContent =
-      `The Sandborn you disturbed here strike your nearest town every ${CONFIG.LAIR_WAVE_EVERY_SEC}s — next wave ${next} strong, ` +
-      `growing each time — until ${where} is cleared. Make an offering of ${cost} resources and they withdraw for good.`;
+      `A wave every ${CONFIG.LAIR_WAVE_EVERY_SEC} s, next ${next} strong, until ${where} is cleared — or an offering, and they leave for good.`;
     const can = w.balance >= cost;
     this.ui.lairPay.textContent = `Offer ${cost}`;
     this.ui.lairPay.disabled = !can;
-    this.ui.lairNote.textContent = can ? `You have ${w.balance}.` : `You have ${w.balance} — not enough yet.`;
+    this.ui.lairNote.textContent =
+      `${can ? `You have ${w.balance}.` : `You have ${w.balance} — not enough yet.`} ` +
+      `The next offering in ${where} will cost ${cost + CONFIG.LAIR_BRIBE}.`;
     this.lairTarget = { gx, gy, cost };
     this.openModal(this.ui.lairModal);
   }

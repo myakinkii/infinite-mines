@@ -83,6 +83,18 @@ class ChunkWorld {
   }
 
   /** Pays off the active lair at (gx, gy): it raids no more. Returns the crater or null. */
+  /**
+   * What the next offering in the province of (gx, gy) costs: LAIR_BRIBE, plus as much
+   * again for every offering already made there. One blunder costs 100; buying peace
+   * again and again in the same province gets dearer each time (100, 200, 300 ...).
+   */
+  offeringCost(gx, gy) {
+    const { cx, cy } = this.toChunkCoords(gx, gy);
+    const chunk = this.chunks.get(this.chunkKey(cx, cy));
+    const made = chunk ? chunk.craters.filter((c) => c.pacified).length : 0;
+    return CONFIG.LAIR_BRIBE * (made + 1);
+  }
+
   pacifyLair(gx, gy) {
     if (!this.isActiveLair(gx, gy)) return null;
     const { cx, cy } = this.toChunkCoords(gx, gy);

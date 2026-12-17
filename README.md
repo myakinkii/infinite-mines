@@ -24,7 +24,8 @@ the same seed is the same desert for everyone — which is what makes
 - **The Sandborn.** Jinn of the sand. Hit a mine and you disturb them: they strike your nearest town
   and keep coming from the breach in growing waves until its province is cleared. Towns they take
   are possessed (amber) — exorcise them with your garrisons, or tap a breach and make an offering
-  (100 resources) so they withdraw for good.
+  (100 resources, and 100 more for each offering already made in that province) so they withdraw
+  for good.
 - **Relics.** Set a goal (6, 7 or 8) and collect that many cells showing that digit — Shrines,
   Seals or Crowns, each with a name. A relic counts once its province is cleared and it is yours
   (inside your town's zone, or, if sealed in a pocket too small for a town, while no possessed town
