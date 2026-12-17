@@ -512,7 +512,7 @@ class BoardRenderer {
       if (id !== undefined && realm.get(id).owner === "enemy") threat = realm.get(id);
     }
     const helpers = threat ? realm.supporters(threat.id) : [];
-    const force = helpers.reduce((n, v) => n + v.units - 1, 0);
+    const force = helpers.reduce((n, v) => n + Math.floor(v.units / 2), 0);
 
     const strokeRoads = (centre, ids, color) => {
       ctx.beginPath();

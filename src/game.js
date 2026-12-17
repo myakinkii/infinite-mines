@@ -9,6 +9,7 @@ import { solveProvince, classifyCell } from "./solver.js";
 import { provinceTitle, townName, relicName, ageName } from "./names.js";
 import { ProvinceMap, summarizeProvinces, describeProvince } from "./minimap.js";
 import { THEMES, THEME_NAMES, T, setTheme } from "./theme.js";
+import { Saves, worldKey } from "./saves.js";
 
 class GameApp {
   constructor() {
@@ -18,6 +19,7 @@ class GameApp {
       rulesSelect: document.getElementById("rulesSelect"),
       densitySelect: document.getElementById("densitySelect"),
       rampSelect: document.getElementById("rampSelect"),
+      saveNote: document.getElementById("saveNote"),
       ageLine: document.getElementById("ageLine"),
       solvedStat: document.getElementById("solvedStat"),
       resourcesStat: document.getElementById("resourcesStat"),
@@ -54,6 +56,18 @@ class GameApp {
       seamsBtn: document.getElementById("seamsBtn"),
       mapBtn: document.getElementById("mapBtn"),
       themeBtn: document.getElementById("themeBtn"),
+      savesModal: document.getElementById("savesModal"),
+      savesList: document.getElementById("savesList"),
+      savesNote: document.getElementById("savesNote"),
+      savesOpenBtn: document.getElementById("savesOpenBtn"),
+      savesNewBtn: document.getElementById("savesNewBtn"),
+      savesBackBtn: document.getElementById("savesBackBtn"),
+      savesPlayBtn: document.getElementById("savesPlayBtn"),
+      restoreBar: document.getElementById("restoreBar"),
+      restoreTitle: document.getElementById("restoreTitle"),
+      restoreInfo: document.getElementById("restoreInfo"),
+      restoreFill: document.getElementById("restoreFill"),
+      restoreSkip: document.getElementById("restoreSkip"),
       minimapCanvas: document.getElementById("minimapCanvas"),
       minimapTip: document.getElementById("minimapTip"),
       mapView: document.getElementById("mapView"),
@@ -147,7 +161,25 @@ class GameApp {
     this.renderer.resize();
     this.newLog();
     this.syncHUD();
-    this.applyStart(); // ?start=x_y from the URL
+    // Saved games: this game's slot (made at its first click), how many actions are saved.
+    this.slot = null;
+    this.saved = 0;
+    this.autosave = true;
+    this.replaying = null;
+    const keep = () => this.persist();
+    window.addEventListener("pagehide", keep);
+    document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && keep());
+    try {
+      Saves.migrate();
+    } catch {
+      // storage unavailable: saves simply stay off
+    }
+    if (Saves.get(worldKey(this.log))) this.restore(worldKey(this.log)); // this world was saved: continue it
+    else if (Saves.list().length) {
+      // Offer the other saves first; the URL's first click waits until the list is closed.
+      this.deferStart = true;
+      this.openSaves("startup");
+    } else this.applyStart(); // ?start=x_y from the URL
     requestAnimationFrame((now) => this.loop(now));
   }
   bindUI() {
@@ -165,6 +197,31 @@ class GameApp {
     this.setupMapView();
     this.initTheme();
     this.ui.themeBtn.addEventListener("click", () => this.applyTheme(THEME_NAMES[(THEME_NAMES.indexOf(T.name) + 1) % THEME_NAMES.length]));
+    this.ui.savesOpenBtn.addEventListener("click", () => this.openSaves("form"));
+    // back to the New world form, as it was left
+    this.ui.savesBackBtn.addEventListener("click", () => this.openModal(this.ui.newWorldModal));
+    this.ui.savesNewBtn.addEventListener("click", () => {
+      this.deferStart = false; // choosing another world: the link's first click is off
+      this.openNewWorld(true); // starts from the world on offer: its seed and settings
+    });
+    this.ui.savesPlayBtn.addEventListener("click", () => this.closeModal()); // plays the link's world
+    this.ui.restoreSkip.addEventListener("click", () => this.advanceReplay(Infinity));
+    this.ui.savesList.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-act]");
+      if (!btn) return;
+      const id = btn.dataset.id;
+      if (btn.dataset.act === "continue") this.restore(id);
+      else if (btn.dataset.act === "delete") {
+        if (btn.dataset.sure !== "1") {
+          btn.dataset.sure = "1";
+          btn.textContent = "Delete?";
+          return;
+        }
+        Saves.remove(id);
+        if (id === this.slot) this.slot = null;
+        this.renderSaves();
+      }
+    });
     this.ui.seamsBtn.addEventListener("click", () => {
       this.renderer.showSeams = !this.renderer.showSeams;
       this.ui.seamsBtn.textContent = `Seams: ${this.renderer.showSeams ? "On" : "Off"}`;
@@ -230,6 +287,9 @@ class GameApp {
     this.ui.victoryNew.addEventListener("click", () => this.openNewWorld(false));
     this.ui.fallenNewBtn.addEventListener("click", () => this.openNewWorld(false));
     for (const sel of [this.ui.densitySelect, this.ui.rampSelect]) sel.addEventListener("change", () => this.syncAgeLine());
+    for (const el of [this.ui.modeSelect, this.ui.rulesSelect, this.ui.goalSelect, this.ui.densitySelect, this.ui.rampSelect])
+      el.addEventListener("change", () => this.syncSaveNote());
+    this.ui.seedInput.addEventListener("input", () => this.syncSaveNote());
   }
   openModal(el) {
     if (this.modal) this.modal.classList.remove("show");
@@ -240,10 +300,167 @@ class GameApp {
   closeModal() {
     if (this.modal) this.modal.classList.remove("show");
     this.modal = null;
+    if (this.deferStart) {
+      // the saves list from start-up was closed without continuing: play the URL's world
+      this.deferStart = false;
+      this.applyStart();
+    }
+  }
+
+  // ---- Saved games (src/saves.js): one slot per game, kept after every action ----
+
+  /** Saves the actions since the last save into this game's slot (made at its first click). */
+  persist() {
+    if (!this.autosave || this.replaying || !this.world.firstMoveDone) return;
+    const n = this.log.events.length;
+    if (n === this.saved) return;
+    try {
+      if (!this.slot) {
+        this.slot = Saves.create(this.log);
+        this.saved = 0;
+      }
+      const w = this.world;
+      Saves.store(this.slot, this.log, this.saved, {
+        playedMs: this.elapsedMs,
+        held: w.goal ? w.relicsHeld() : 0,
+        found: w.goal ? w.relics.length : 0,
+        won: this.won
+      });
+      this.saved = n;
+    } catch {
+      if (!this.storageWarned) this.flashToast("💾 Can't save: the device storage is full — delete old saves", "danger", 4000);
+      this.storageWarned = true;
+    }
+  }
+
+  /** The saves list: from the New world form ("form": ← Back) or at start-up ("startup": Play / New world…). */
+  openSaves(from = "form") {
+    this.persist();
+    this.renderSaves();
+    const startup = from === "startup";
+    this.ui.savesBackBtn.style.display = startup ? "none" : "";
+    this.ui.savesNewBtn.style.display = startup ? "" : "none";
+    this.ui.savesPlayBtn.style.display = startup ? "" : "none";
+    // the world on offer (the link's, or the seed just rolled: it is in the address bar already)
+    if (startup) this.ui.savesPlayBtn.textContent = `Play ${this.log.seed} · ${ageName(this.world.density, this.ui.rampSelect.value)}`;
+    this.openModal(this.ui.savesModal);
+  }
+
+  renderSaves() {
+    const list = Saves.list();
+    const ago = (t) => {
+      const m = Math.round((Date.now() - t) / 60000);
+      if (m < 1) return "just now";
+      if (m < 60) return `${m} min ago`;
+      const h = Math.round(m / 60);
+      return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+    };
+    const played = (ms) => {
+      const m = Math.floor(ms / 60000);
+      if (m < 1) return "under a minute";
+      return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`;
+    };
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    this.ui.savesList.innerHTML = list.length
+      ? list.map((s) => {
+          const h = s.header;
+          const title = `${h.seed} · ${ageName(h.density, h.ramp)} · ${h.mode === "kingdom" ? "Kingdom" : "Classic"}`;
+          const kind = { 6: "Shrines", 7: "Seals", 8: "Crowns" }[h.goal];
+          const goal = !h.goal
+            ? "No goal (endless)"
+            : `Goal: ${h.goal} ${kind}${s.won ? " — won ✦" : ` — ${s.held || 0} held${s.found > (s.held || 0) ? `, ${s.found} found` : ""}`}`;
+          const sub = `${h.mode === "kingdom" ? `${played(s.playedMs)} played · ` : ""}${s.events.toLocaleString()} actions · saved ${ago(s.savedAt)}`;
+          const mine = s.id === this.slot;
+          return `<li><div class="save-what"><div class="save-title">${esc(title)}</div><div class="save-goal">${esc(goal)}</div><div class="save-sub">${esc(sub)}</div></div>` +
+            (mine ? `<span class="save-current">this game</span>` : `<button data-act="continue" data-id="${esc(s.id)}" class="primary">Continue</button>`) +
+            `<button data-act="delete" data-id="${esc(s.id)}">Delete</button></li>`;
+        }).join("")
+      : `<li class="saves-empty">No saved games yet: they appear here after the first click.</li>`;
+    const mb = Saves.size() / 1e6;
+    this.ui.savesNote.textContent = list.length ? `${mb < 0.1 ? "<0.1" : mb.toFixed(1)} MB of about 5 MB used.` : "";
+  }
+
+  /** Continues a saved game: replays it, visibly, as the loading screen. */
+  restore(id) {
+    const log = Saves.load(id);
+    if (!log) {
+      this.flashToast("💾 That save is damaged and can't be loaded", "danger", 3000);
+      return;
+    }
+    this.persist(); // the game being left stays saved in its own slot
+    this.deferStart = false;
+    this.closeModal();
+    this.beginReplay(log);
+    const ticks = log.events.reduce((n, ev) => n + (ev[0] === "t" ? 1 : 0), 0);
+    this.replaying = { log, i: 0, failed: 0, slot: id, ticks, tx: null, ty: null };
+    this.ui.restoreTitle.textContent = `Restoring ${log.seed} · ${ageName(log.density, log.ramp)}`;
+    this.ui.restoreBar.classList.add("show");
+    this.renderer.zoom = Math.min(this.renderer.zoom, 1);
+  }
+
+  /** Runs the restore for about `budgetMs` of this frame (Infinity: to the end). */
+  advanceReplay(budgetMs) {
+    const R = this.replaying;
+    if (!R) return;
+    const t0 = performance.now();
+    const n = R.log.events.length;
+    while (R.i < n && performance.now() - t0 < budgetMs) {
+      const ev = R.log.events[R.i];
+      if (!this.replayStep(ev)) R.failed++;
+      if (ev[0] === "r" || ev[0] === "a") [R.tx, R.ty] = [ev[1], ev[2]];
+      else if (ev[0] === "l") [R.tx, R.ty] = [ev[3], ev[4]];
+      R.i++;
+    }
+    if (R.tx !== null) {
+      const r = this.renderer;
+      r.camX += (R.tx + 0.5 - r.camX) * 0.15;
+      r.camY += (R.ty + 0.5 - r.camY) * 0.15;
+    }
+    const secs = Math.floor((this.tickNo * CONFIG.TICK_MS) / 1000);
+    const clock = `${Math.floor(secs / 3600)}:${String(Math.floor(secs / 60) % 60).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
+    this.ui.restoreInfo.textContent = `${Math.floor((100 * R.i) / Math.max(1, n))}%${R.ticks ? ` · ${clock}` : ""}`;
+    this.ui.restoreFill.style.width = `${(100 * R.i) / Math.max(1, n)}%`;
+    if (R.i < n) return;
+    // done: this game is that slot again, rewritten if some actions no longer apply
+    this.replaying = null;
+    this.endReplay();
+    this.ui.restoreBar.classList.remove("show");
+    this.slot = R.slot;
+    this.saved = 0;
+    this.autosave = true;
+    this.persist();
+    this.flashToast(
+      R.failed
+        ? `💾 Restored — ${R.failed} old action${R.failed === 1 ? "" : "s"} no longer apply under the current rules`
+        : `💾 Restored ${R.log.seed} — ▶ to continue`,
+      R.failed ? "warn" : "success",
+      3200
+    );
   }
 
   syncRulesRow() {
     this.ui.rulesRow.style.display = this.ui.modeSelect.value === "kingdom" ? "" : "none";
+  }
+
+  /** Warns in the New world form when the world it would start has a save (Start replaces it). */
+  syncSaveNote() {
+    const text = this.ui.seedInput.value.trim();
+    let slot = null;
+    if (/^[0-9a-z]{1,7}$/i.test(text)) {
+      slot = Saves.get(worldKey({
+        seed: (parseInt(text, 36) >>> 0).toString(36).toUpperCase(),
+        mode: this.ui.modeSelect.value,
+        rules: this.ui.rulesSelect.value,
+        density: parseFloat(this.ui.densitySelect.value),
+        ramp: this.ui.rampSelect.value,
+        goal: parseInt(this.ui.goalSelect.value, 10)
+      }));
+    }
+    const m = slot ? Math.floor(slot.playedMs / 60000) : 0;
+    const played = m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`;
+    this.ui.saveNote.textContent = slot
+      ? `💾 This world has a save (${slot.header.mode === "kingdom" ? played + ", " : ""}${slot.events.toLocaleString()} actions). Start begins it again and replaces the save — use Saves to continue it.`
+      : "";
   }
 
   /** The age the chosen density and ramp make (Dawn … Dusk), under the two selects. */
@@ -266,6 +483,7 @@ class GameApp {
     this.ui.seedError.textContent = "";
     this.syncRulesRow();
     this.syncAgeLine();
+    this.syncSaveNote();
     this.openModal(this.ui.newWorldModal);
   }
 
@@ -422,6 +640,9 @@ class GameApp {
     this.stopAssist(null);
     if (this.pingArmed) this.armPing(false);
     this.newLog();
+    this.slot = null;
+    this.saved = 0;
+    this.autosave = true;
     this.syncHUD();
   }
   syncHUD() {
@@ -473,6 +694,7 @@ class GameApp {
     this.lastHits = this.world.hits;
   }
   flashToast(text, kind, ms = 1400) {
+    if (this.replaying) return;
     const { toast, toastText } = this.ui;
     toastText.textContent = text;
     toast.classList.remove("show", "danger", "success", "warn");
@@ -610,6 +832,17 @@ class GameApp {
    */
   replay(log) {
     if (typeof log === "string") log = JSON.parse(log);
+    this.beginReplay(log);
+    let diverged = -1;
+    log.events.forEach((ev, i) => {
+      if (!this.replayStep(ev) && diverged < 0) diverged = i;
+    });
+    this.endReplay();
+    this.autosave = false; // a console rerun is not a saved game (until you start a new one)
+    return diverged < 0 ? `replayed ${log.events.length} events, identical` : `diverged at event ${diverged}`;
+  }
+
+  beginReplay(log) {
     this.stopAssist(null);
     this.closeModal();
     this.ui.modeSelect.value = log.mode;
@@ -618,27 +851,32 @@ class GameApp {
     this.ui.goalSelect.value = String(log.goal);
     this.ui.densitySelect.value = String(log.density);
     this.resetGame(log.density, parseInt(log.seed, 36) >>> 0);
-    let diverged = -1;
-    log.events.forEach((ev, i) => {
-      const before = this.log.events.length;
-      if (ev[0] === "u") this.processUpdate();
-      else if (ev[0] === "t") this.runTick();
-      else this.act(ev);
-      if (diverged < 0 && JSON.stringify(this.log.events.slice(before)) !== JSON.stringify([ev])) diverged = i;
-    });
+  }
+
+  /** Reruns one logged event; false if it no longer does the same (e.g. the rules changed). */
+  replayStep(ev) {
+    const before = this.log.events.length;
+    if (ev[0] === "u") this.processUpdate();
+    else if (ev[0] === "t") this.runTick();
+    else this.act(ev);
+    return JSON.stringify(this.log.events.slice(before)) === JSON.stringify([ev]);
+  }
+
+  endReplay() {
     this.processUpdate();
     for (const p of this.world.pings) p.born = -Infinity; // replayed pings are long gone
     this.elapsedMs = this.tickNo * CONFIG.TICK_MS;
     this.tickAccum = 0;
-    const first = this.world.firstClick;
-    if (first) {
-      this.renderer.camX = first.gx + 0.5;
-      this.renderer.camY = first.gy + 0.5;
+    if (!this.replaying && !this.ui.restoreBar.classList.contains("show")) {
+      const first = this.world.firstClick;
+      if (first) {
+        this.renderer.camX = first.gx + 0.5;
+        this.renderer.camY = first.gy + 0.5;
+      }
     }
     if (this.world.mode === "kingdom" && !this.fallen) this.setPaused(true);
     this.syncHUD();
     this.syncClock();
-    return diverged < 0 ? `replayed ${log.events.length} events, identical` : `diverged at event ${diverged}`;
   }
 
   runTick() {
@@ -1379,7 +1617,8 @@ class GameApp {
     // Kingdom clock: starts at the first click, stops on pause or fall.
     const dt = this.lastFrame ? Math.min(250, now - this.lastFrame) : 0;
     this.lastFrame = now;
-    if (this.world.mode === "kingdom" && this.world.firstMoveDone && !this.fallen && !this.paused && !this.modal) {
+    if (this.replaying) this.advanceReplay(12);
+    else if (this.world.mode === "kingdom" && this.world.firstMoveDone && !this.fallen && !this.paused && !this.modal) {
       this.tickAccum += dt;
       this.elapsedMs += dt;
       this.syncClock();
@@ -1390,7 +1629,7 @@ class GameApp {
       }
     }
     // Pocket partitioning is throttled: swipes reveal cells many times per second.
-    if (now - this.lastPocketUpdate >= CONFIG.POCKET_UPDATE_MS) {
+    if (!this.replaying && now - this.lastPocketUpdate >= CONFIG.POCKET_UPDATE_MS) {
       this.lastPocketUpdate = now;
       this.processUpdate();
     }
@@ -1401,6 +1640,7 @@ class GameApp {
         this.assistStep();
       }
     }
+    this.persist(); // after every action (only the newest part of the save is rewritten)
     this.syncDensity();
     this.syncCell();
     this.renderer.render(now);

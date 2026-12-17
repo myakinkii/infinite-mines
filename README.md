@@ -60,6 +60,11 @@ Everything is in the URL, so a link is a challenge:
 | `start` | first click, e.g. `0_0`, applied on load |
 | `theme` | `night`, `desert`, `storm` — colours only; also in View settings, kept on the device |
 
+**Saves.** Every world (seed, mode, rules, density, ramp, goal) has one slot in the browser's
+local storage, saved after each move as its action log; opening a saved world continues it,
+starting it again from New world replaces it, and New world → 💾 Saves lists them all. Continuing replays the log, visibly, as the loading
+screen (actions that no longer apply under newer rules are skipped and counted).
+
 Example: `?seed=5XD&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=7&start=0_0`
 
 Each density and ramp is an *age* of the same desert, from **Dawn** (Intermediate · gentle) to
@@ -105,6 +110,7 @@ npm run build      # optional production bundle
 |---|---|
 | `src/config.js` | settings, seeded hashing, province/cell notation |
 | `src/theme.js` | themes: every colour of the board and the page |
+| `src/saves.js` | saved games (localStorage slots of action logs) |
 | `src/world.js` | the infinite minefield in 16×16 chunks |
 | `src/grid.js` | grid helpers: lines, components, distance fields |
 | `src/realm.js` | towns, zones, roads, garrisons, the Sandborn, the kingdom tick |

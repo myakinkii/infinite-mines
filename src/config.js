@@ -109,8 +109,9 @@ function cellAddress(gx, gy) {
   return `${provinceName(cx, cy)} ${lx < 8 ? letter : letter + letter}${ly + 1}`;
 }
 
+/** A seed as players see it everywhere (stats, links, saves, legends): base 36, no padding. */
 function formatSeed(seed) {
-  return seed.toString(36).toUpperCase().padStart(7, "0");
+  return seed.toString(36).toUpperCase();
 }
 
 /**

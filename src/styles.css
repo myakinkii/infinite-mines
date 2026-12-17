@@ -418,6 +418,96 @@ body[data-mode="classic"] .modal-card .kingdom-only {
   border-color: var(--accent);
 }
 
+.actions-left {
+  margin-right: auto;
+}
+
+.saves-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.saves-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.saves-list .save-what {
+  flex: 1;
+  min-width: 0;
+}
+
+.saves-list .save-title {
+  font-weight: 700;
+}
+
+.saves-list .save-goal {
+  font-size: 13px;
+  color: var(--warn-text);
+}
+
+.saves-list .save-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.saves-list .save-current {
+  font-size: 12px;
+  color: var(--good-text);
+}
+
+.saves-empty {
+  color: var(--muted);
+}
+
+/* Restoring a save: the replay plays under this bar (input is blocked meanwhile). */
+.restore-bar {
+  position: fixed;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  padding: calc(120px + env(safe-area-inset-top, 0px)) 16px 0;
+  z-index: 40;
+  pointer-events: auto;
+}
+
+.restore-bar.show {
+  display: flex;
+}
+
+.restore-text {
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  text-align: center;
+  backdrop-filter: blur(8px);
+}
+
+.restore-track {
+  width: min(420px, 80vw);
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(var(--shadow-rgb) / 0.35);
+  overflow: hidden;
+}
+
+.restore-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+}
+
 .age-line {
   font-size: 12px;
   color: var(--muted);

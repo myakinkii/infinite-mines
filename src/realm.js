@@ -16,6 +16,7 @@ class Realm {
     // id -> { id, size, blanks, mx, my (centre of mass), gx, gy (seat), cx, cy (seat chunk), color, xs, ys,
     //         owner: null (not a settlement) | "neutral" | "player" | "enemy", units, granted }
     this.clusters = new Map();
+    this.attacked = new Map(); // town id -> { by, force }: attacked since the last tick, wakes the towns around it
     this.edges = new Map(); // "a:b" (a < b) -> { a, b, xs, ys, length, minX, maxX, minY, maxY }
     this.incident = new Map(); // settlement id -> Set of edge keys
     this.seatAt = new Map(); // packCell(seat) -> settlement id
@@ -119,6 +120,17 @@ class Realm {
 
   // ---------- settlement rules
 
+  /** Remember the strongest attack on a town since the last tick (it wakes the towns around). */
+  noteAttack(id, by, force) {
+    const cur = this.attacked.get(id);
+    if (!cur || force > cur.force) this.attacked.set(id, { by, force });
+  }
+
+  /** What a town sends when it moves or attacks, by your hand or on its own: half its garrison. */
+  static half(c) {
+    return Math.floor(c.units / 2);
+  }
+
   static ownerFor(status) {
     return status === "clean" ? "player" : status === "tainted" ? "enemy" : "neutral";
   }
@@ -201,6 +213,7 @@ class Realm {
       town.units += bonus;
       return { kind: "raid", town: town.id, force: bonus, joined: true };
     }
+    this.noteAttack(town.id, "enemy", bonus);
     const defenders = town.units;
     const captured = bonus > defenders;
     if (captured) {
@@ -212,19 +225,19 @@ class Realm {
     return { kind: "raid", town: town.id, force: bonus, defenders, captured };
   }
 
-  /** Move all but one unit from own settlement `fromId` to own road neighbour `toId`. */
+  /** Move half the garrison of own settlement `fromId` to own road neighbour `toId`. */
   move(fromId, toId) {
     const from = this.get(fromId);
     const to = this.get(toId);
     if (!from || !to || from.owner !== "player" || to.owner !== "player" || from.units < 2) return null;
     if (!this.neighbors(fromId).includes(toId)) return null;
-    const sent = from.units - 1;
-    from.units = 1;
+    const sent = Realm.half(from);
+    from.units -= sent;
     to.units += sent;
     return { sent };
   }
 
-  /** Own settlements on a road to `targetId` that can contribute (all but one unit each). */
+  /** Own settlements on a road to `targetId` that can contribute (half their garrison each). */
   supporters(targetId) {
     return this.neighbors(targetId)
       .map((id) => this.get(id))
@@ -233,7 +246,7 @@ class Realm {
 
   /**
    * Attack enemy settlement `targetId` with every road-connected own garrison
-   * (each sends all but one unit). Bigger number wins, winner keeps the difference.
+   * (each sends half). Bigger number wins, winner keeps the difference.
    * Returns { captured, force, defenders, left, from } or null if nobody can attack.
    */
   attack(targetId) {
@@ -243,9 +256,11 @@ class Realm {
     if (from.length === 0) return null;
     let force = 0;
     for (const v of from) {
-      force += v.units - 1;
-      v.units = 1;
+      const sent = Realm.half(v);
+      force += sent;
+      v.units -= sent;
     }
+    this.noteAttack(targetId, "player", force);
     const defenders = target.units;
     const captured = force > defenders;
     if (captured) {
@@ -280,7 +295,7 @@ class Realm {
 
   /**
    * Attack `targetId` with the given towns (all of the opposite owner), each sending
-   * all but one unit. Bigger number wins and keeps the difference.
+   * half its garrison. Bigger number wins and keeps the difference.
    */
   strike(targetId, attackerIds) {
     const target = this.get(targetId);
@@ -290,9 +305,11 @@ class Realm {
     if (!(side === "player" || side === "enemy") || target.owner === side || target.owner === "neutral") return null;
     let force = 0;
     for (const c of from) {
-      force += c.units - 1;
-      c.units = 1;
+      const sent = Realm.half(c);
+      force += sent;
+      c.units -= sent;
     }
+    this.noteAttack(targetId, side, force);
     const defenders = target.units;
     const captured = force > defenders;
     if (captured) {
@@ -302,30 +319,6 @@ class Realm {
       target.units = defenders - force;
     }
     return { captured, force, defenders, side, target: targetId, from: from.map((c) => c.id) };
-  }
-
-  // Road distance (in hops through `side`'s own towns) to that side's front line:
-  // own towns with a road to an enemy town.
-  frontDistance(side) {
-    const foe = side === "player" ? "enemy" : "player";
-    const dist = new Map();
-    const queue = [];
-    for (const c of this.clusters.values()) {
-      if (c.owner !== side) continue;
-      if (this.neighbors(c.id).some((id) => this.get(id).owner === foe)) {
-        dist.set(c.id, 0);
-        queue.push(c.id);
-      }
-    }
-    for (let head = 0; head < queue.length; head++) {
-      const id = queue[head];
-      for (const n of this.neighbors(id)) {
-        if (dist.has(n) || this.get(n).owner !== side) continue;
-        dist.set(n, dist.get(id) + 1);
-        queue.push(n);
-      }
-    }
-    return dist;
   }
 
   // Nearest mine (to the seat) that `town` may claim, bordering its own land.
@@ -354,13 +347,15 @@ class Realm {
   }
 
   /**
-   * One kingdom tick. Every green/amber town takes one action, decided from a
-   * snapshot of garrisons at the start of the tick:
-   *   attack  - pool with same-side road neighbours of a beatable enemy town,
-   *   collect - claim the nearest mine bordering its land (harvest -> units),
-   *   move    - send spare units one road closer to its side's front line.
-   * Resolution: collects, moves, upkeep, festering, then attacks (side order alternates by tick).
-   * Returns a list of events for the UI.
+   * One kingdom tick. Towns sit still until a fight comes near: a town that was attacked
+   * since the last tick (a raid, a breach wave, an attack by either side) wakes every
+   * green/amber town within 2 roads of it, for this tick. Awake towns do what still makes
+   * sense, with half their garrison (the same half as your own moves and attacks):
+   *   attack - pool with awake same-side road neighbours of an enemy town, if the halves win,
+   *   assist - else send half one road towards the attacked town (into it, if it is theirs).
+   * Every other town collects (claims the nearest mine on its land, harvest -> units).
+   * Resolution: collects, moves, upkeep, festering, waves, then attacks (side order alternates).
+   * Attacks and waves this tick wake towns for the next one. Returns a list of events.
    */
   tick(tickNo) {
     const events = [];
@@ -371,7 +366,24 @@ class Realm {
     const foeOf = (side) => (side === "player" ? "enemy" : "player");
     const busy = new Set();
 
-    // 1. Plan attacks per side: best margins first, each town joins at most one.
+    // Who is awake: within 2 roads of a town attacked since the last tick.
+    const hits = this.attacked;
+    const fights = [...hits.keys()].filter((id) => this.get(id)).sort((a, b) => a - b);
+    this.attacked = new Map();
+    const awake = new Map(); // town id -> the nearest fight (attacked town id) and its distance
+    for (const f of fights) {
+      const ring1 = this.neighbors(f);
+      const ring2 = ring1.flatMap((id) => this.neighbors(id));
+      for (const [ids, d] of [[[f], 0], [ring1, 1], [ring2, 2]]) {
+        for (const id of ids) {
+          const cur = awake.get(id);
+          if (!cur || d < cur.d) awake.set(id, { fight: f, d });
+        }
+      }
+    }
+    const canSend = (c) => awake.has(c.id) && snap.get(c.id) >= 2;
+
+    // 1. Attacks: awake towns pool their halves against a neighbouring enemy town they can beat.
     const plans = { player: [], enemy: [] };
     for (const side of ["player", "enemy"]) {
       const options = [];
@@ -379,21 +391,48 @@ class Realm {
         if (t.owner !== foeOf(side)) continue;
         const sup = this.neighbors(t.id)
           .map((id) => this.get(id))
-          .filter((c) => c.owner === side && snap.get(c.id) >= 2);
-        const force = sup.reduce((n, c) => n + snap.get(c.id) - 1, 0);
+          .filter((c) => c.owner === side && canSend(c));
+        const force = sup.reduce((n, c) => n + Math.floor(snap.get(c.id) / 2), 0);
         if (force > snap.get(t.id)) options.push({ t, sup, margin: force - snap.get(t.id) });
       }
       options.sort((a, b) => b.margin - a.margin || a.t.id - b.t.id);
       for (const { t, sup } of options) {
         const free = sup.filter((c) => !busy.has(c.id));
-        const force = free.reduce((n, c) => n + snap.get(c.id) - 1, 0);
+        const force = free.reduce((n, c) => n + Math.floor(snap.get(c.id) / 2), 0);
         if (force <= snap.get(t.id)) continue;
         for (const c of free) busy.add(c.id);
         plans[side].push({ target: t.id, attackers: free.map((c) => c.id) });
       }
     }
 
-    // 2. Collect: idle towns claim the nearest mine on their land.
+    // 2. Assist, where it still makes sense: other awake towns send half one road towards
+    //    the fight. Into their own attacked town only if it is in danger (the same attack
+    //    by the other side would take it now); next to an enemy town only if no attack on
+    //    it wins this tick. Towns already beside an enemy town hold.
+    const planned = new Set([...plans.player, ...plans.enemy].map((p) => p.target));
+    for (const c of towns) {
+      if (busy.has(c.id) || !canSend(c)) continue;
+      const { fight, d } = awake.get(c.id);
+      if (d === 0) continue;
+      const f = this.get(fight);
+      const hit = hits.get(fight);
+      let next;
+      if (f.owner === c.owner) {
+        if (hit.by === c.owner || snap.get(f.id) > hit.force) continue; // not in danger
+        next = d === 1 ? f.id : this.neighbors(c.id).filter((id) => this.get(id).owner === c.owner && this.neighbors(id).includes(f.id)).sort((a, b) => a - b)[0];
+      } else if (d === 2 && !planned.has(f.id)) {
+        next = this.neighbors(c.id).filter((id) => this.get(id).owner === c.owner && this.neighbors(id).includes(f.id)).sort((a, b) => a - b)[0];
+      }
+      if (next === undefined) continue;
+      const sent = Math.floor(Math.min(snap.get(c.id), c.units) / 2);
+      if (sent < 1) continue;
+      busy.add(c.id);
+      c.units -= sent;
+      this.get(next).units += sent;
+      events.push({ kind: "move", side: c.owner, from: c.id, to: next, sent });
+    }
+
+    // 3. Collect: every town not fighting or assisting claims the nearest mine on its land.
     for (const c of towns) {
       if (busy.has(c.id)) continue;
       const spot = this.nearestClaim(c);
@@ -403,25 +442,6 @@ class Realm {
       busy.add(c.id);
       const gains = this.reinforceFromHarvest(res.harvested, c.owner);
       events.push({ kind: "collect", side: c.owner, town: c.id, spot, value: res.value, gains });
-    }
-
-    // 3. Move: idle towns behind the front send half their units one road forward
-    //    (the rest hold the town, so garrisons don't chase each other in circles).
-    const front = { player: this.frontDistance("player"), enemy: this.frontDistance("enemy") };
-    for (const c of towns) {
-      if (busy.has(c.id) || snap.get(c.id) < 2) continue;
-      const dist = front[c.owner];
-      const d = dist.get(c.id);
-      if (d === undefined || d === 0) continue;
-      const next = this.neighbors(c.id)
-        .filter((id) => this.get(id).owner === c.owner && dist.get(id) === d - 1)
-        .sort((a, b) => a - b)[0];
-      if (next === undefined) continue;
-      const sent = Math.floor(Math.min(snap.get(c.id), c.units) / 2);
-      if (sent < 1) continue;
-      c.units -= sent;
-      this.get(next).units += sent;
-      events.push({ kind: "move", side: c.owner, from: c.id, to: next, sent });
     }
 
     // True on the tick where the clock crosses a multiple of `sec` seconds.

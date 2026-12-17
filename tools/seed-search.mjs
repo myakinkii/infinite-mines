@@ -63,7 +63,7 @@ function main() {
       }
     }
     if (rel.length < a.count) continue;
-    scored.push({ seed: formatSeed(s).replace(/^0+(?=.)/, ""), score: rel[a.count - 1].d, within: rel.length, relics: rel.slice(0, a.count) });
+    scored.push({ seed: formatSeed(s), score: rel[a.count - 1].d, within: rel.length, relics: rel.slice(0, a.count) });
   }
   scored.sort((p, q) => p.score - q.score || q.within - p.within);
   const best = scored.slice(0, a.top);
