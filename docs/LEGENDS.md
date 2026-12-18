@@ -164,4 +164,10 @@ The same desert as the Sealed Crypts, at Dusk. It is long: the crowns lie 42 to 
   180 hits. Linok comes free with Dolur: their rings share a row of mines.
 - **The road to Zir-Zi** (for Lager) runs north past Khizan through Faba, Tath-De and the
   Mas-Dova passes, then east by Vofaa and Lakir: about 66 guesses by land.
+- **Learn the roads at Morning first.** Every crown has a waypoint: the nearest town that stands
+  on the same cell at Morning and at Dusk, 7 to 18 cells from it. At Morning the whole set costs
+  about 49 guesses (Zelabi, Nuvutir and Hasmon open with the first click) — then play Dusk
+  knowing where you are going.
+
+![The roads to learn at Morning](legends/5XD-crowns-scout.svg)
 </details>

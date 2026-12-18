@@ -76,6 +76,26 @@ under a minute for eight crowns at radius 128.
 4. Spoilers: the map shows the land and the towns; the exact guess cells and which of them hit
    (`hitList`) give the minefield away. Offer them, don't dump them.
 
+### Scouting: learn the roads in a cheaper age
+
+A legend in a hard age (say Dusk) is slow to explore: at 30% mines, two hours to one town.
+Its towns and roads mostly exist in easier ages too, on the same cells, so the roads can be
+learnt there first:
+
+```sh
+node tools/route-map.mjs --seed 5XD --density intermediate --ramp normal --scout-for Dusk --goal 8
+```
+
+For every relic of the target age (`--scout-for`, a name like `Dusk` or `Morning Storm`, or
+`expert/steep`) the waypoint is the nearest town on the same cell in both ages; the tool walks
+to the waypoints in the age played and draws the target relics as dashed stars tied to them.
+The JSON lists the waypoints (`relic`, `waypoint`, `cellsApart`).
+
+Which age to scout in: **the same storms, an earlier hour** is the most faithful (Morning Storm
+for Dusk), but slow. For 5XD, **Morning** was the sweet spot: the same waypoint as Dusk for 5 of
+the 8 crowns, all within 18 cells, the Zir-Zi road at 6 guesses instead of 66. Dawn is nearly free
+to walk but its waypoints lie far from the crowns (its big regions break apart later).
+
 ## 3. Seed search
 
 ```sh

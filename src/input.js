@@ -64,7 +64,9 @@ class InputController {
       this.renderer.addTrailPoint(e.clientX, e.clientY);
       this.claim(cell.gx, cell.gy);
       this.onStateChange();
-    } else if (panButton || state.revealed || state.disabled) {
+    } else if (panButton || state.revealed || state.disabled || state.exploded || state.claimed || state.known) {
+      // open land, or a mine you already know (known, claimed, hit): there is nothing to
+      // reveal here, so a drag from it pans instead of swiping into the unexplored sand
       this.gestureMode = "pan";
       this.canvas.style.cursor = "grabbing";
     } else {

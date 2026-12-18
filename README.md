@@ -122,7 +122,7 @@ npm run build      # optional production bundle
 | `src/input.js` | taps, swipes, pan and zoom |
 | `src/game.js` | the app: HUD, dock, loop, dowsing, logs |
 | `tools/legend-map.mjs` | legend maps (SVG) |
-| `tools/route-map.mjs` | routes: a simulated honest player walks or drops in to towns, cells or relics (SVG + JSON) |
+| `tools/route-map.mjs` | routes: a simulated honest player walks or drops in to towns, cells or relics (SVG + JSON); `--scout-for` maps the roads to learn in an easier age for a legend in a harder one |
 | `tools/seed-search.mjs` | seeds whose relics lie close to the origin |
 
 Agents answering players (routes, maps, seeds): see [AGENTS.md](AGENTS.md).

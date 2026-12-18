@@ -20,6 +20,14 @@
 //
 // Strategies: walk (extend the opened land towards the target) or drop (a blind click inside
 // the target's province, then clear that province; land you already hold there is used).
+//
+// Scouting (--scout-for AGE, with --goal): learn the roads in a cheaper age for a legend in
+// another one. For every relic of the target age (e.g. Dusk's crowns) the waypoint is the
+// nearest town that stands on the same cell in both ages; the tool walks to those waypoints
+// in the age you play (--density/--ramp) and draws the target age's relics as dashed stars,
+// each tied to its waypoint. AGE is a name (Dusk, "Morning Storm") or density/ramp.
+//
+//   node tools/route-map.mjs --seed 5XD --density intermediate --ramp normal --scout-for Dusk --goal 8
 import fs from "fs";
 import { CONFIG, cellAddress, provinceName } from "../src/config.js";
 import { ChunkWorld } from "../src/world.js";
@@ -28,21 +36,58 @@ import { packCell, NEIGHBORS_8 } from "../src/grid.js";
 import { solveProvince } from "../src/solver.js";
 import { provinceTitle, townName, relicName, ageName } from "../src/names.js";
 
+const AGE_SETTINGS = {};
+for (const d of ["intermediate", "expert"]) for (const r of ["gentle", "normal", "steep"]) AGE_SETTINGS[ageName(d, r).toLowerCase()] = [d, r];
+
+/** "Dusk", "morning storm", "expert/steep" -> [density, ramp]. */
+function parseAge(text) {
+  const t = text.trim().toLowerCase().replace(/[-_]+/g, " ");
+  if (AGE_SETTINGS[t]) return AGE_SETTINGS[t];
+  const [d, r] = t.split(/[/ ]+/);
+  if (d in DENSITIES && r in CONFIG.DENSITY_RAMPS) return [d, r];
+  throw new Error(`unknown age "${text}": one of ${Object.keys(AGE_SETTINGS).join(", ")}, or density/ramp`);
+}
+
+/** Town seats (packed cells) of every blank region within the square, on one world. */
+function seatsOf(world, R) {
+  const blank = (x, y) => !world.mineAt(x, y) && NEIGHBORS_8.every(([dx, dy]) => !world.mineAt(x + dx, y + dy));
+  const seen = new Set();
+  const seats = new Set();
+  const probe = new Realm(world);
+  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
+    const k = packCell(x, y);
+    if (seen.has(k) || !blank(x, y)) continue;
+    const region = [k];
+    seen.add(k);
+    for (let h = 0; h < region.length; h++) {
+      for (const [dx, dy] of NEIGHBORS_8) {
+        const nx = ux(region[h]) + dx, ny = uy(region[h]) + dy, nk = packCell(nx, ny);
+        if (!seen.has(nk) && blank(nx, ny)) { seen.add(nk); region.push(nk); }
+      }
+    }
+    if (region.length >= CONFIG.TOWN_MIN_BLANKS) for (const s of probe.regionSeats(region)) seats.add(s);
+  }
+  return seats;
+}
+
 const DENSITIES = { intermediate: 0.15625, expert: 0.20625 };
+const ux = (k) => Math.round(k / 1048576);
+const uy = (k) => k - ux(k) * 1048576;
 const S = CONFIG.CHUNK_SIZE;
 
 function args() {
-  const a = { seed: "5XD", density: "expert", ramp: "steep", goal: 0, to: "", strategy: "walk", radius: 128, out: "", title: "", "max-guesses": 2000 };
+  const a = { seed: "5XD", density: "expert", ramp: "steep", goal: 0, to: "", strategy: "walk", radius: 128, out: "", title: "", "max-guesses": 2000, "scout-for": "" };
   const v = process.argv.slice(2);
   for (let i = 0; i < v.length; i += 2) {
     const k = v[i].replace(/^--/, "");
     if (!(k in a)) throw new Error(`unknown option --${k}`);
     a[k] = typeof a[k] === "number" ? Number(v[i + 1]) : v[i + 1];
   }
-  if (!a.to) throw new Error('--to is required (a town name, "N7E7 E10", "x,y" or "relics")');
+  if (!a.to && !a["scout-for"]) throw new Error('--to is required (a town name, "N7E7 E10", "x,y" or "relics"), or --scout-for AGE');
+  if (a["scout-for"] && !a.goal) throw new Error("--scout-for needs --goal (6, 7 or 8): the relics of that age");
   if (!(a.density in DENSITIES)) throw new Error("--density intermediate|expert");
   if (!(a.ramp in CONFIG.DENSITY_RAMPS)) throw new Error("--ramp gentle|normal|steep");
-  const slug = a.to.replace(/[^0-9A-Za-z]+/g, "-").replace(/^-|-$/g, "");
+  const slug = (a["scout-for"] ? `scout-for-${a["scout-for"]}` : a.to).replace(/[^0-9A-Za-z]+/g, "-").replace(/^-|-$/g, "");
   a.out = a.out || `route-${a.seed.toUpperCase()}-${a.density}-${a.ramp}-${slug}-${a.strategy}.svg`;
   return a;
 }
@@ -59,8 +104,6 @@ function parseAddress(text) {
 }
 
 const K = packCell;
-const ux = (k) => Math.round(k / 1048576);
-const uy = (k) => k - ux(k) * 1048576;
 
 function main() {
   const a = args();
@@ -78,26 +121,40 @@ function main() {
   let townSeats = null;
   const seatsByName = () => {
     if (townSeats) return townSeats;
-    townSeats = new Map();
-    const blank = (x, y) => !w.mineAt(x, y) && NEIGHBORS_8.every(([dx, dy]) => !w.mineAt(x + dx, y + dy));
-    const seen = new Set();
-    const probe = new Realm(w);
-    for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
-      const k = K(x, y);
-      if (seen.has(k) || !blank(x, y)) continue;
-      const region = [k];
-      seen.add(k);
-      for (let h = 0; h < region.length; h++) {
-        for (const [dx, dy] of NEIGHBORS_8) {
-          const nx = ux(region[h]) + dx, ny = uy(region[h]) + dy, nk = K(nx, ny);
-          if (!seen.has(nk) && blank(nx, ny)) { seen.add(nk); region.push(nk); }
-        }
-      }
-      if (region.length >= CONFIG.TOWN_MIN_BLANKS) for (const s of probe.regionSeats(region)) townSeats.set(townName(seed, ux(s), uy(s)).toLowerCase(), [ux(s), uy(s)]);
-    }
+    townSeats = new Map([...seatsOf(w, R)].map((k) => [townName(seed, ux(k), uy(k)).toLowerCase(), [ux(k), uy(k)]]));
     return townSeats;
   };
   const targets = [];
+  const ghosts = []; // scouting: the target age's relics, each with its waypoint
+  let scoutAge = "";
+  if (a["scout-for"]) {
+    const [td, tr] = parseAge(a["scout-for"]);
+    scoutAge = ageName(td, tr);
+    const tw = new ChunkWorld(DENSITIES[td], seed, CONFIG.DENSITY_RAMPS[tr], "kingdom", "live");
+    tw.firstClick = { gx: 0, gy: 0 };
+    const relicThere = (x, y) => !tw.mineAt(x, y) && NEIGHBORS_8.filter(([dx, dy]) => tw.mineAt(x + dx, y + dy)).length === a.goal;
+    const reach = R + 2 * S; // a waypoint may lie a little beyond the radius
+    const here = seatsOf(w, reach);
+    const shared = [...seatsOf(tw, reach)].filter((k) => here.has(k)).sort((p, q) => p - q);
+    const byWaypoint = new Map();
+    for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
+      if (!relicThere(x, y)) continue;
+      let best = null;
+      for (const k of shared) {
+        const d = Math.max(Math.abs(ux(k) - x), Math.abs(uy(k) - y));
+        if (!best || d < best.d) best = { k, d };
+      }
+      if (!best) continue;
+      ghosts.push({ x, y, name: relicName(seed, x, y, a.goal), at: cellAddress(x, y), wx: ux(best.k), wy: uy(best.k), d: best.d });
+      if (!byWaypoint.has(best.k)) byWaypoint.set(best.k, []);
+      byWaypoint.get(best.k).push(relicName(seed, x, y, a.goal));
+    }
+    const wps = [...byWaypoint.keys()].sort((p, q) => Math.hypot(ux(p), uy(p)) - Math.hypot(ux(q), uy(q)) || p - q);
+    for (const k of wps) {
+      const x = ux(k), y = uy(k);
+      targets.push({ kind: "town", x, y, label: `${townName(seed, x, y)} · ${cellAddress(x, y)}`, legLabel: `${townName(seed, x, y)}, for the ${byWaypoint.get(k).join(" and the ")}` });
+    }
+  }
   for (const part of a.to.split(";").map((t) => t.trim()).filter(Boolean)) {
     if (part.toLowerCase() === "relics") {
       if (!a.goal) throw new Error("--to relics needs --goal (6, 7 or 8)");
@@ -265,7 +322,7 @@ function main() {
       cands = cands.filter((c) => d(c) <= dmin + 3);
       guess(cands, t);
     }
-    legs.push({ target: t.label, kind: t.kind, guesses: g - g0, hits: nh - h0, reached: done(), found: how || undefined });
+    legs.push({ target: t.legLabel || t.label, kind: t.kind, guesses: g - g0, hits: nh - h0, reached: done(), found: how || undefined });
     leg++;
   }
 
@@ -283,6 +340,10 @@ function main() {
     if (h.open) openBreaches.set(h.province, (openBreaches.get(h.province) || 0) + 1);
   }
   const summary = {
+    scoutFor: scoutAge || undefined,
+    waypoints: ghosts.length
+      ? ghosts.map((r) => ({ relic: r.name, at: r.at, waypoint: townName(seed, r.wx, r.wy), waypointAt: cellAddress(r.wx, r.wy), cellsApart: r.d }))
+      : undefined,
     seed: a.seed.toUpperCase(), density: a.density, ramp: a.ramp, goal: a.goal, strategy: a.strategy,
     guesses: g, hits: nh, freeLand: free, legs,
     openBreaches: Object.fromEntries(openBreaches),
@@ -290,16 +351,17 @@ function main() {
     hitList: hits.map(({ at, guess: gi, province, open }) => ({ at, guess: gi, province, open })),
     svg: a.out
   };
-  fs.writeFileSync(a.out, render(a, seed, w, targets, legs, openedAt, towns, hits, summary, heartlandAt));
+  fs.writeFileSync(a.out, render(a, seed, w, targets, legs, openedAt, towns, hits, summary, heartlandAt, ghosts));
   console.log(JSON.stringify(summary, null, 1));
 }
 
-function render(a, seed, w, targets, legs, openedAt, towns, hits, sum, heartlandAt) {
+function render(a, seed, w, targets, legs, openedAt, towns, hits, sum, heartlandAt, ghosts = []) {
   // window: everything opened plus the targets, with a margin, snapped to provinces
   let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
   const grow = (x, y) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
   for (const k of openedAt.keys()) grow(ux(k), uy(k));
   for (const t of targets) grow(t.x, t.y);
+  for (const r of ghosts) grow(r.x, r.y);
   x0 = Math.floor((x0 - 8) / S) * S; y0 = Math.floor((y0 - 8) / S) * S;
   x1 = Math.ceil((x1 + 9) / S) * S - 1; y1 = Math.ceil((y1 + 9) / S) * S - 1;
   const span = Math.max(x1 - x0, y1 - y0) + 1;
@@ -307,7 +369,7 @@ function render(a, seed, w, targets, legs, openedAt, towns, hits, sum, heartland
   const m = 30, top = 64;
   const W = (x1 - x0 + 1) * s + 2 * m;
   const Hm = (y1 - y0 + 1) * s;
-  const legRows = Math.max(legs.length + (legs.length === 1 ? 4 : 0), 3);
+  const legRows = Math.max(legs.length + (legs.length === 1 ? 4 : 0), ghosts.length ? 4 : 3);
   const H = top + Hm + 2 * m + 28 + legRows * 18;
   const X = (x) => m + (x - x0) * s;
   const Y = (y) => top + m + (y - y0) * s;
@@ -316,7 +378,9 @@ function render(a, seed, w, targets, legs, openedAt, towns, hits, sum, heartland
   const legColor = (i) => PAL[i % PAL.length];
   const BANDS = ["#f2d38a", "#e9b35f", "#df8f3c", "#c8692a"];
   const o = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Georgia, serif">`, `<rect width="${W}" height="${H}" fill="#f3e6c4"/>`];
-  const title = a.title || `${sum.seed} · ${ageName(a.density, a.ramp)} (${a.density}/${a.ramp})${a.goal ? ` · goal ${a.goal}` : ""} — ${a.strategy === "drop" ? "dropping in" : "by land"} to ${targets.length === 1 ? targets[0].label : `${targets.length} targets`}`;
+  const title = a.title || (sum.scoutFor
+    ? `${sum.seed} · the roads to learn at ${ageName(a.density, a.ramp)} for ${sum.scoutFor} · goal ${a.goal}`
+    : `${sum.seed} · ${ageName(a.density, a.ramp)} (${a.density}/${a.ramp})${a.goal ? ` · goal ${a.goal}` : ""} — ${a.strategy === "drop" ? "dropping in" : "by land"} to ${targets.length === 1 ? targets[0].label : `${targets.length} targets`}`);
   o.push(`<text x="${m}" y="34" font-size="20" fill="#4a3520">${esc(title)}</text>`);
   o.push(`<text x="${m}" y="54" font-size="12" fill="#6b5235">Simulated honest player: deduction everywhere, likeliest-safe guesses. ${sum.guesses} guesses · ${sum.hits} hits. Town labels: name · guesses so far.</text>`);
   const sand = (d) => { const t = Math.min(1, Math.max(0, (d - 0.15) / 0.15)); const mix = (p, q) => Math.round(p + (q - p) * t); return `rgb(${mix(206, 150)},${mix(180, 108)},${mix(132, 70)})`; };
@@ -356,6 +420,13 @@ function render(a, seed, w, targets, legs, openedAt, towns, hits, sum, heartland
     }
   };
   const star = (cx, cy, r) => { let p = ""; for (let i = 0; i < 10; i++) { const an = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; p += `${i ? "L" : "M"}${(cx + rr * Math.cos(an)).toFixed(1)} ${(cy + rr * Math.sin(an)).toFixed(1)}`; } return p + "Z"; };
+  // scouting: the target age's relics (dashed), each tied to its waypoint
+  for (const r of ghosts) {
+    const cx = X(r.x + 0.5), cy = Y(r.y + 0.5);
+    o.push(`<line x1="${X(r.wx + 0.5)}" y1="${Y(r.wy + 0.5)}" x2="${cx}" y2="${cy}" stroke="#6b4a10" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.8"/>`);
+    o.push(`<path d="${star(cx, cy, 10)}" fill="#e3b341" fill-opacity="0.25" stroke="#6b4a10" stroke-width="1.2" stroke-dasharray="2.5 2"/>`);
+    label(`${r.name} (${sum.scoutFor}) · ${r.d} from ${townName(seed, r.wx, r.wy)}`, cx + 6, cy, 11, "#6b4a10");
+  }
   targets.forEach((t, i) => {
     const cx = X(t.x + 0.5), cy = Y(t.y + 0.5);
     if (t.kind === "relic") o.push(`<path d="${star(cx, cy, 10)}" fill="#e3b341" stroke="#6b4a10"/>`);
@@ -386,6 +457,7 @@ function render(a, seed, w, targets, legs, openedAt, towns, hits, sum, heartland
   o.push(`<rect x="${lx - 2}" y="${ly + 18}" width="12" height="12" fill="#fbf4e2" stroke="#a88"/><text x="${lx + 16}" y="${ly + 28}" font-size="12" fill="#4a3520">opened before the first guess</text>`);
   o.push(`<path d="M${lx + 1} ${ly + 39}l6 6M${lx + 7} ${ly + 39}l-6 6" stroke="#b42318" stroke-width="1.6"/><text x="${lx + 16}" y="${ly + 46}" font-size="12" fill="#4a3520">hit (circled: its province is not cleared, the breach is open)</text>`);
   o.push(`<circle cx="${lx + 4}" cy="${ly + 60}" r="4.5" fill="#2f6f3a"/><text x="${lx + 16}" y="${ly + 64}" font-size="12" fill="#4a3520">town (named: founded after the heartland, · guesses so far)</text>`);
+  if (ghosts.length) o.push(`<path d="${star(lx + 4, ly + 78, 7)}" fill="#e3b341" fill-opacity="0.25" stroke="#6b4a10" stroke-dasharray="2.5 2"/><text x="${lx + 16}" y="${ly + 82}" font-size="12" fill="#4a3520">relic at ${sum.scoutFor}, tied to its waypoint (a town on the same cell in both ages)</text>`);
   o.push("</svg>");
   return o.join("\n");
 }

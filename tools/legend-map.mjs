@@ -182,19 +182,26 @@ function main() {
   const C = CONFIG.CHUNK_SIZE;
   const grid = [];
   const names = [];
+  const codes = [];
   for (let cy = Math.floor(-R / C); cy <= Math.floor(R / C); cy++) {
     for (let cx = Math.floor(-R / C); cx <= Math.floor(R / C); cx++) {
       const x0 = Math.max(cx * C, -R);
       const y0 = Math.max(cy * C, -R);
       if (x0 > R || y0 > R) continue;
       grid.push(`<rect x="${X(x0)}" y="${Y(y0)}" width="${(Math.min(cx * C + C - 1, R) - x0 + 1) * s}" height="${(Math.min(cy * C + C - 1, R) - y0 + 1) * s}"/>`);
-      if (cx * C >= -R && cy * C >= -R) {
-        names.push(`<text x="${X(cx * C) + 3}" y="${Y(cy * C) + 9}">${esc(provinceTitle(seed, cx, cy))} · ${provinceName(cx, cy)}</text>`);
+      // the code in the top-left corner, the name in the bottom-right one (of the visible part)
+      if (cx * C >= -R && cy * C >= -R) codes.push(`<text x="${X(cx * C) + 3}" y="${Y(cy * C) + 9}">${provinceName(cx, cy)}</text>`);
+      const x1 = Math.min(cx * C + C - 1, R);
+      const y1 = Math.min(cy * C + C - 1, R);
+      const title = provinceTitle(seed, cx, cy);
+      if ((x1 - x0 + 1) * s >= title.length * 5 + 8 && (y1 - y0 + 1) * s >= 24) {
+        names.push(`<text x="${X(x1 + 1) - 3}" y="${Y(y1 + 1) - 4}" text-anchor="end">${esc(title)}</text>`);
       }
     }
   }
   out.push(`<g fill="none" stroke="#7a5a35" stroke-opacity="0.25" stroke-dasharray="3 4">${grid.join("")}</g>`);
   out.push(`<g font-family="Georgia, serif" font-size="8" fill="#5b3a1a" fill-opacity="0.6" letter-spacing="0.5">${names.join("")}</g>`);
+  out.push(`<g font-family="monospace" font-size="7" fill="#5b3a1a" fill-opacity="0.5">${codes.join("")}</g>`);
 
   // Roads: smoothed tracks between town seats.
   const roads = [];
