@@ -9,73 +9,76 @@
 </head>
 <body>
   <header class="hud">
-    <div class="bar">
-      <div class="stat">
-        <span class="stat-label">Cleared</span>
-        <span class="stat-value" id="clearedStat">0</span>
-      </div>
-      <div class="stat">
-        <span class="stat-label">Hits</span>
-        <span class="stat-value" id="hitsStat">0</span>
-      </div>
-      <div class="stat" title="Chunks with every safe cell open (their mines are disabled)">
-        <span class="stat-label">Solved</span>
-        <span class="stat-value" id="solvedStat">0</span>
-      </div>
-      <div class="stat kingdom-only" id="resourcesBox" title="Resources harvested from numbers">
-        <span class="stat-label">Resources</span>
-        <span class="stat-value claimed" id="resourcesStat">0</span>
-      </div>
-      <div class="stat kingdom-only">
-        <span class="stat-label">Clusters</span>
-        <span class="stat-value" id="clustersStat">0</span>
-      </div>
+    <div class="bar hud-bar" id="hudBar">
+      <div class="hud-row hud-attention">
       <div class="stat" id="relicsBox" style="display:none">
-        <span class="stat-label">Relics</span>
+        <span class="stat-label"><i class="ico" aria-hidden="true">★</i><span class="lbl">Relics</span></span>
         <span class="stat-value relics" id="relicsStat">0 / 0</span>
       </div>
-      <div class="stat kingdom-only" title="Kingdom clock (starts at your first click; towns act every 3 seconds)">
-        <span class="stat-label">Time</span>
-        <span class="stat-value" id="clockStat">0:00</span>
-      </div>
-      <div class="stat kingdom-only" title="Towns: yours · possessed by the Sandborn (undecided ones in uncleared chunks are not counted)">
-        <span class="stat-label">Towns</span>
-        <span class="stat-value" id="townsStat">0·0</span>
-      </div>
-      <div class="stat kingdom-only" title="Units in your towns (change over the last 15 s)">
-        <span class="stat-label">Army</span>
-        <span class="stat-value own-army" id="armyStat">0</span>
-      </div>
-      <div class="stat kingdom-only" title="Units of the Sandborn in possessed towns (change over the last 15 s)">
-        <span class="stat-label">Sandborn</span>
-        <span class="stat-value foe-army" id="enemyStat">0</span>
-      </div>
-      <div class="stat kingdom-only" id="lairsBox" title="Open breaches · size of the next wave (all breaches together) · seconds until it strikes">
-        <span class="stat-label">Breaches</span>
-        <span class="stat-value" id="lairsStat">0</span>
-      </div>
       <div class="stat kingdom-only" title="The 4 heartland provinces around the origin (N1W1 N1E1 / S1W1 S1E1): green = you hold a town there, amber = only possessed towns, grey = no towns yet">
-        <span class="stat-label">Heartland</span>
+        <span class="stat-label"><i class="ico" aria-hidden="true">♥</i><span class="lbl">Heartland</span></span>
         <span class="stat-value heart" id="heartStat"></span>
       </div>
-      <div class="stat">
-        <span class="stat-label">Chunks</span>
-        <span class="stat-value" id="chunksStat">0</span>
+      <div class="stat kingdom-only" title="Towns: yours · possessed by the Sandborn (undecided ones in uncleared chunks are not counted)">
+        <span class="stat-label"><i class="ico" aria-hidden="true">⌂</i><span class="lbl">Towns</span></span>
+        <span class="stat-value" id="townsStat">0·0</span>
       </div>
-      <div class="stat">
-        <span class="stat-label">Density</span>
-        <span class="stat-value" id="densityStat">0%</span>
+      <div class="stat kingdom-only" title="Your kin in your towns · the Sandborn in possessed towns (change over the last 15 s)">
+        <span class="stat-label"><i class="ico" aria-hidden="true">⚔</i><span class="lbl">Kin · Sandborn</span></span>
+        <span class="stat-value forces"><span class="own-army" id="armyStat">0</span><span class="vs">·</span><span class="foe-army" id="enemyStat">0</span></span>
       </div>
-      <div class="stat seed-stat" id="seedBox" title="Tap to copy the seed (to replay this world or challenge a friend)">
-        <span class="stat-label">Seed</span>
+      <div class="stat kingdom-only" id="lairsBox" title="Open breaches · size of the next wave (all breaches together) · seconds until it strikes">
+        <span class="stat-label"><i class="ico" aria-hidden="true">☠</i><span class="lbl">Breaches</span></span>
+        <span class="stat-value" id="lairsStat">0</span>
+      </div>
+      </div>
+      <div class="hud-row hud-info">
+      <div class="stat kingdom-only" id="resourcesBox" title="Memories harvested from numbers: spent on offerings, the solver and pings">
+        <span class="stat-label"><i class="ico" aria-hidden="true">✦</i><span class="lbl">Memories</span></span>
+        <span class="stat-value claimed" id="resourcesStat">0</span>
+      </div>
+      <div class="stat" title="Cells opened">
+        <span class="stat-label"><i class="ico" aria-hidden="true">◌</i><span class="lbl">Observed</span></span>
+        <span class="stat-value" id="clearedStat">0</span>
+      </div>
+      <div class="stat" title="Mines hit: each one disturbs the Sandborn">
+        <span class="stat-label"><i class="ico" aria-hidden="true">✕</i><span class="lbl">Hits</span></span>
+        <span class="stat-value" id="hitsStat">0</span>
+      </div>
+      <div class="stat kingdom-only" title="Kingdom clock (starts at your first click; towns act every 3 seconds)">
+        <span class="stat-label"><i class="ico" aria-hidden="true">◷</i><span class="lbl">Time</span></span>
+        <span class="stat-value" id="clockStat">0:00</span>
+      </div>
+      </div>
+      <button class="hud-handle" id="hudHandle" aria-label="More details" aria-expanded="false" title="More details (opens by itself when you pause)">▾</button>
+    </div>
+    <div class="bar hud-drawer" id="hudDrawer">
+      <div class="stat seed-stat" id="seedBox" title="The grain this desert grows from (the seed). Tap to copy it: to return here, or to challenge a friend">
+        <span class="stat-label"><i class="ico" aria-hidden="true">⁘</i><span class="lbl">Grain</span></span>
         <span class="stat-value" id="seedStat">—</span>
       </div>
+      <div class="stat" title="The age of the desert: the density is the time of day, the ramp the sandstorms">
+        <span class="stat-label"><i class="ico" aria-hidden="true">☀</i><span class="lbl">Age</span></span>
+        <span class="stat-value" id="ageStat">—</span>
+      </div>
+      <div class="stat" title="Mine density at the centre of the screen">
+        <span class="stat-label"><i class="ico" aria-hidden="true">▦</i><span class="lbl">Density</span></span>
+        <span class="stat-value" id="densityStat">0%</span>
+      </div>
       <div class="stat" title="Address of the cell under the cursor (last tapped on touch): province, then column A-H / AA-HH and row 1-16">
-        <span class="stat-label">Cell</span>
+        <span class="stat-label"><i class="ico" aria-hidden="true">⌖</i><span class="lbl">Cell</span></span>
         <span class="stat-value cell-stat" id="cellStat">—</span>
       </div>
+      <div class="stat" title="Provinces seen so far">
+        <span class="stat-label"><i class="ico" aria-hidden="true">⛶</i><span class="lbl">Provinces</span></span>
+        <span class="stat-value" id="chunksStat">0</span>
+      </div>
+      <div class="stat" title="Provinces restored: every safe cell open (their mines are disabled)">
+        <span class="stat-label"><i class="ico" aria-hidden="true">✓</i><span class="lbl">Restored</span></span>
+        <span class="stat-value" id="solvedStat">0</span>
+      </div>
       <div class="stat">
-        <span class="stat-label">Zoom</span>
+        <span class="stat-label"><i class="ico" aria-hidden="true">⌕</i><span class="lbl">Zoom</span></span>
         <span class="stat-value" id="zoomStat">100%</span>
       </div>
     </div>
@@ -234,6 +237,11 @@
   <div class="minimap" id="minimap" aria-label="Province map">
     <canvas id="minimapCanvas"></canvas>
     <div class="minimap-tip" id="minimapTip"></div>
+  </div>
+
+  <div class="zoom-ctl" aria-label="Zoom">
+    <button id="zoomInBtn" title="Zoom in (key +)" aria-label="Zoom in">+</button>
+    <button id="zoomOutBtn" title="Zoom out (key −)" aria-label="Zoom out">−</button>
   </div>
 
   <nav class="dock" aria-label="Game controls">

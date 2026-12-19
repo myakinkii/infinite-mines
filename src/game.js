@@ -91,10 +91,13 @@ class GameApp {
       clearedStat: document.getElementById("clearedStat"),
       chunksStat: document.getElementById("chunksStat"),
       zoomStat: document.getElementById("zoomStat"),
+      zoomInBtn: document.getElementById("zoomInBtn"),
+      zoomOutBtn: document.getElementById("zoomOutBtn"),
       cellStat: document.getElementById("cellStat"),
       densityStat: document.getElementById("densityStat"),
       seedStat: document.getElementById("seedStat"),
-      clustersStat: document.getElementById("clustersStat"),
+      ageStat: document.getElementById("ageStat"),
+      hudHandle: document.getElementById("hudHandle"),
       clustersBtn: document.getElementById("clustersBtn"),
       roadsBtn: document.getElementById("roadsBtn")
     };
@@ -192,6 +195,7 @@ class GameApp {
     this.ui.seedInput.addEventListener("input", () => (this.ui.seedError.textContent = ""));
     this.ui.settingsBtn.addEventListener("click", () => this.openModal(this.ui.settingsModal));
     this.ui.seedBox.addEventListener("click", () => this.copySeed());
+    this.ui.hudHandle.addEventListener("click", () => this.openDrawer(!document.body.classList.contains("hud-open")));
     this.setupMinimap();
     this.ui.lairPay.addEventListener("click", () => this.payLair());
     this.setupMapView();
@@ -256,6 +260,13 @@ class GameApp {
     });
     this.ui.pauseBtn.addEventListener("click", () => this.setPaused(!this.paused));
     this.input.isFrozen = () => this.paused;
+    this.ui.zoomInBtn.addEventListener("click", () => this.input.zoomStep(1));
+    this.ui.zoomOutBtn.addEventListener("click", () => this.input.zoomStep(-1));
+    window.addEventListener("keydown", (e) => {
+      if (this.modal || e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey) return;
+      if (e.key === "+" || e.key === "=") this.input.zoomStep(1);
+      if (e.key === "-" || e.key === "_") this.input.zoomStep(-1);
+    });
     this.assist = null; // { cx, cy, queue, lastX, lastY } while the solver works a province
     this.assistArmed = false;
     this.assistAccum = 0;
@@ -528,8 +539,15 @@ class GameApp {
     btn.setAttribute("aria-label", btn.title);
     btn.setAttribute("aria-pressed", String(paused));
     document.body.classList.toggle("paused", paused);
+    this.openDrawer(paused); // the details drawer opens with the pause, closes with play
     if (paused) this.renderer.selected = null;
     else this.showMapView(false);
+  }
+
+  /** The top bar's details drawer (grain, age, density, cell...). */
+  openDrawer(open) {
+    document.body.classList.toggle("hud-open", open);
+    this.ui.hudHandle.setAttribute("aria-expanded", String(open));
   }
 
   /**
@@ -651,8 +669,11 @@ class GameApp {
     this.ui.clearedStat.textContent = this.world.clearedCount;
     this.ui.chunksStat.textContent = this.world.chunks.size;
     this.ui.zoomStat.textContent = `${Math.round(this.renderer.zoom * 100)}%`;
+    this.ui.zoomInBtn.disabled = this.renderer.zoom >= CONFIG.MAX_ZOOM - 0.01;
+    this.ui.zoomOutBtn.disabled = this.renderer.zoom <= CONFIG.MIN_ZOOM + 0.01;
     this.ui.seedStat.textContent = formatSeed(this.world.seed);
-    this.ui.clustersStat.textContent = this.realm.clusters.size;
+    const rampKey = Object.keys(CONFIG.DENSITY_RAMPS).find((k) => CONFIG.DENSITY_RAMPS[k] === this.world.ramp) || "normal";
+    this.ui.ageStat.textContent = ageName(this.world.density, rampKey);
     let mine = 0;
     let enemy = 0;
     let army = 0;
@@ -1531,7 +1552,7 @@ class GameApp {
     const tickSec = CONFIG.TICK_MS / 1000;
     const t = this.tickNo * tickSec + this.tickAccum / 1000;
     const due = (Math.floor((this.tickNo * tickSec) / period) + 1) * period;
-    const text = `${lairs.length} · ☠${next} in ${Math.max(0, Math.ceil(due - t))}s`;
+    const text = `${lairs.length} · ${next} in ${Math.max(0, Math.ceil(due - t))}s`;
     if (this.ui.lairsStat.textContent !== text) this.ui.lairsStat.textContent = text;
   }
 

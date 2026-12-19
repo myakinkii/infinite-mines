@@ -126,16 +126,27 @@ class InputController {
   }
   handleWheel(e) {
     e.preventDefault();
+    this.zoomAt(this.renderer.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12), e.clientX, e.clientY);
+  }
+  // Zoom to `zoom`, keeping the world point under (sx, sy) in place.
+  zoomAt(zoom, sx, sy) {
     const { renderer } = this;
     const oldTilePx = CONFIG.BASE_TILE * renderer.zoom;
-    const worldXBefore = (e.clientX - renderer.width / 2) / oldTilePx + renderer.camX;
-    const worldYBefore = (e.clientY - renderer.height / 2) / oldTilePx + renderer.camY;
-    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    renderer.zoom = Math.min(CONFIG.MAX_ZOOM, Math.max(CONFIG.MIN_ZOOM, renderer.zoom * factor));
+    const worldXBefore = (sx - renderer.width / 2) / oldTilePx + renderer.camX;
+    const worldYBefore = (sy - renderer.height / 2) / oldTilePx + renderer.camY;
+    renderer.zoom = Math.min(CONFIG.MAX_ZOOM, Math.max(CONFIG.MIN_ZOOM, zoom));
     const newTilePx = CONFIG.BASE_TILE * renderer.zoom;
-    renderer.camX = worldXBefore - (e.clientX - renderer.width / 2) / newTilePx;
-    renderer.camY = worldYBefore - (e.clientY - renderer.height / 2) / newTilePx;
+    renderer.camX = worldXBefore - (sx - renderer.width / 2) / newTilePx;
+    renderer.camY = worldYBefore - (sy - renderer.height / 2) / newTilePx;
     this.onStateChange();
+  }
+  // The +/- buttons: the next fixed step up or down (CONFIG.ZOOM_STEPS), around the screen centre,
+  // so a size that feels right can always be found again.
+  zoomStep(dir) {
+    const z = this.renderer.zoom;
+    const steps = CONFIG.ZOOM_STEPS;
+    const next = dir > 0 ? steps.find((s) => s > z + 0.01) : [...steps].reverse().find((s) => s < z - 0.01);
+    if (next !== undefined) this.zoomAt(next, this.renderer.width / 2, this.renderer.height / 2);
   }
 }
 /**

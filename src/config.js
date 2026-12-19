@@ -5,6 +5,7 @@ const CONFIG = {
   BASE_TILE: 34,
   MIN_ZOOM: 0.35,
   MAX_ZOOM: 2.6,
+  ZOOM_STEPS: [0.35, 0.45, 0.55, 0.7, 0.85, 1, 1.2, 1.45, 1.75, 2.1, 2.6], // the +/- buttons
   TRAIL_TTL: 420,
   POPUP_TTL: 900,
   // Density grows with distance r (in cells) from the origin:
