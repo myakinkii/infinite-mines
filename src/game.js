@@ -833,10 +833,12 @@ class GameApp {
   replay(log) {
     if (typeof log === "string") log = JSON.parse(log);
     this.beginReplay(log);
+    this.rerunning = true;
     let diverged = -1;
     log.events.forEach((ev, i) => {
       if (!this.replayStep(ev) && diverged < 0) diverged = i;
     });
+    this.rerunning = false;
     this.endReplay();
     this.autosave = false; // a console rerun is not a saved game (until you start a new one)
     return diverged < 0 ? `replayed ${log.events.length} events, identical` : `diverged at event ${diverged}`;
@@ -1552,7 +1554,8 @@ class GameApp {
       `Seed <b>${formatSeed(w.seed)}</b> · time ${this.ui.clockStat.textContent} · cleared ${w.clearedCount} · ` +
       `hits ${w.hits}` + (w.mode === "kingdom" ? ` · towns ${this.realm.settlements().filter((c) => c.owner === "player").length}` : "");
     this.renderer.selected = null;
-    this.openModal(this.ui.victoryModal);
+    // a replay (restoring a save, or a rerun) only re-wins: you have seen this dialog already
+    if (!this.replaying && !this.rerunning) this.openModal(this.ui.victoryModal);
   }
 
   // Active lairs, the size of the coming wave and how soon it hits.

@@ -382,8 +382,17 @@ class Realm {
       }
     }
     const canSend = (c) => awake.has(c.id) && snap.get(c.id) >= 2;
+    // The Sandborn push: they attack whenever they can win, awake or not. You defend.
+    const canAttack = (c) => (c.owner === "enemy" || awake.has(c.id)) && snap.get(c.id) >= 2;
+    // True on the tick where the clock crosses a multiple of `sec` seconds.
+    const every = (sec) => {
+      const period = sec * 1000;
+      return Math.floor((tickNo * CONFIG.TICK_MS) / period) > Math.floor(((tickNo - 1) * CONFIG.TICK_MS) / period);
+    };
 
-    // 1. Attacks: awake towns pool their halves against a neighbouring enemy town they can beat.
+
+    // 1. Attacks: towns pool their halves against a neighbouring enemy town they can beat
+    //    (yours when awake, the Sandborn's always).
     const plans = { player: [], enemy: [] };
     for (const side of ["player", "enemy"]) {
       const options = [];
@@ -391,7 +400,7 @@ class Realm {
         if (t.owner !== foeOf(side)) continue;
         const sup = this.neighbors(t.id)
           .map((id) => this.get(id))
-          .filter((c) => c.owner === side && canSend(c));
+          .filter((c) => c.owner === side && canAttack(c));
         const force = sup.reduce((n, c) => n + Math.floor(snap.get(c.id) / 2), 0);
         if (force > snap.get(t.id)) options.push({ t, sup, margin: force - snap.get(t.id) });
       }
@@ -432,6 +441,39 @@ class Realm {
       events.push({ kind: "move", side: c.owner, from: c.id, to: next, sent });
     }
 
+    // 2b. The march: on every wave, each possessed town sends half its garrison one road
+    //    closer to your heartland (road hops to the nearest town in the four home
+    //    provinces), through its own towns only: at your border it gathers until its halves
+    //    win (step 1). Arriving next to your town counts as a threat: it wakes your towns
+    //    around it for the next tick.
+    if (every(CONFIG.LAIR_WAVE_EVERY_SEC) && towns.some((c) => c.owner === "enemy")) {
+      const home = new Set(CONFIG.HEARTLAND.map(([x, y]) => `${x},${y}`));
+      const dist = new Map();
+      let frontier = this.settlements().filter((c) => home.has(`${c.cx},${c.cy}`)).map((c) => c.id);
+      for (const id of frontier) dist.set(id, 0);
+      for (let d = 1; frontier.length; d++) {
+        const next = [];
+        for (const id of frontier) for (const n of this.neighbors(id)) if (!dist.has(n)) { dist.set(n, d); next.push(n); }
+        frontier = next;
+      }
+      for (const c of towns) {
+        if (c.owner !== "enemy" || busy.has(c.id) || snap.get(c.id) < 2 || !dist.get(c.id)) continue;
+        const d = dist.get(c.id);
+        const next = this.neighbors(c.id)
+          .filter((id) => dist.get(id) === d - 1 && this.get(id).owner === "enemy")
+          .sort((a, b) => a - b)[0];
+        if (next === undefined) continue; // at the border (or cut off): it gathers here
+        const sent = Math.floor(Math.min(snap.get(c.id), c.units) / 2);
+        if (sent < 1) continue;
+        busy.add(c.id);
+        c.units -= sent;
+        const to = this.get(next);
+        to.units += sent;
+        events.push({ kind: "move", side: "enemy", from: c.id, to: next, sent });
+        for (const n of this.neighbors(next)) if (this.get(n).owner === "player") this.noteAttack(n, "enemy", to.units);
+      }
+    }
+
     // 3. Collect: every town not fighting or assisting claims the nearest mine on its land.
     for (const c of towns) {
       if (busy.has(c.id)) continue;
@@ -443,12 +485,6 @@ class Realm {
       const gains = this.reinforceFromHarvest(res.harvested, c.owner);
       events.push({ kind: "collect", side: c.owner, town: c.id, spot, value: res.value, gains });
     }
-
-    // True on the tick where the clock crosses a multiple of `sec` seconds.
-    const every = (sec) => {
-      const period = sec * 1000;
-      return Math.floor((tickNo * CONFIG.TICK_MS) / period) > Math.floor(((tickNo - 1) * CONFIG.TICK_MS) / period);
-    };
 
     // 4. Upkeep (idle decay). Towns in a fully cleared chunk where every town is
     // yours are at peace and pay nothing.
