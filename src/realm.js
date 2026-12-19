@@ -225,51 +225,11 @@ class Realm {
     return { kind: "raid", town: town.id, force: bonus, defenders, captured };
   }
 
-  /** Move half the garrison of own settlement `fromId` to own road neighbour `toId`. */
-  move(fromId, toId) {
-    const from = this.get(fromId);
-    const to = this.get(toId);
-    if (!from || !to || from.owner !== "player" || to.owner !== "player" || from.units < 2) return null;
-    if (!this.neighbors(fromId).includes(toId)) return null;
-    const sent = Realm.half(from);
-    from.units -= sent;
-    to.units += sent;
-    return { sent };
-  }
-
-  /** Own settlements on a road to `targetId` that can contribute (half their garrison each). */
+  /** Your towns on a road to `targetId` that would join an attack on it (half their garrison each). */
   supporters(targetId) {
     return this.neighbors(targetId)
       .map((id) => this.get(id))
       .filter((v) => v.owner === "player" && v.units >= 2);
-  }
-
-  /**
-   * Attack enemy settlement `targetId` with every road-connected own garrison
-   * (each sends half). Bigger number wins, winner keeps the difference.
-   * Returns { captured, force, defenders, left, from } or null if nobody can attack.
-   */
-  attack(targetId) {
-    const target = this.get(targetId);
-    if (!target || target.owner !== "enemy") return null;
-    const from = this.supporters(targetId);
-    if (from.length === 0) return null;
-    let force = 0;
-    for (const v of from) {
-      const sent = Realm.half(v);
-      force += sent;
-      v.units -= sent;
-    }
-    this.noteAttack(targetId, "player", force);
-    const defenders = target.units;
-    const captured = force > defenders;
-    if (captured) {
-      target.owner = "player";
-      target.units = force - defenders;
-    } else {
-      target.units = defenders - force;
-    }
-    return { captured, force, defenders, left: target.units, from: from.map((v) => v.id) };
   }
 
   /**
@@ -347,12 +307,12 @@ class Realm {
   }
 
   /**
-   * One kingdom tick. Towns sit still until a fight comes near: a town that was attacked
-   * since the last tick (a raid, a breach wave, an attack by either side) wakes every
-   * green/amber town within 2 roads of it, for this tick. Awake towns do what still makes
-   * sense, with half their garrison (the same half as your own moves and attacks):
-   *   attack - pool with awake same-side road neighbours of an enemy town, if the halves win,
-   *   assist - else send half one road towards the attacked town (into it, if it is theirs).
+   * One kingdom tick. Nobody gives orders: the towns act on their own, with half their
+   * garrison. Any town attacks a neighbouring enemy town when the pooled halves of its
+   * side's neighbours win. A town that was attacked since the last tick (a raid, a breach
+   * wave, an attack by either side) wakes every town within 2 roads of it, for this tick:
+   *   assist - an awake town sends half one road towards the attacked town (into it, if it is theirs).
+   * The Sandborn also march on the heartland (2b).
    * Every other town collects (claims the nearest mine on its land, harvest -> units).
    * Resolution: collects, moves, upkeep, festering, waves, then attacks (side order alternates).
    * Attacks and waves this tick wake towns for the next one. Returns a list of events.
@@ -382,8 +342,8 @@ class Realm {
       }
     }
     const canSend = (c) => awake.has(c.id) && snap.get(c.id) >= 2;
-    // The Sandborn push: they attack whenever they can win, awake or not. You defend.
-    const canAttack = (c) => (c.owner === "enemy" || awake.has(c.id)) && snap.get(c.id) >= 2;
+    // Both sides attack whenever their pooled halves win (nobody gives orders: you only watch).
+    const canAttack = (c) => snap.get(c.id) >= 2;
     // True on the tick where the clock crosses a multiple of `sec` seconds.
     const every = (sec) => {
       const period = sec * 1000;
@@ -391,8 +351,7 @@ class Realm {
     };
 
 
-    // 1. Attacks: towns pool their halves against a neighbouring enemy town they can beat
-    //    (yours when awake, the Sandborn's always).
+    // 1. Attacks: towns pool their halves against a neighbouring enemy town they can beat.
     const plans = { player: [], enemy: [] };
     for (const side of ["player", "enemy"]) {
       const options = [];

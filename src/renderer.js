@@ -501,11 +501,11 @@ class BoardRenderer {
     const toX = (gx) => (gx + 0.5 - camX) * tilePx + width / 2;
     const toY = (gy) => (gy + 0.5 - camY) * tilePx + height / 2;
     const sel = this.selected !== null ? realm.get(this.selected) : null;
-    // Own neighbours of the selection are move targets.
-    const targets = sel ? new Set(realm.neighbors(sel.id).filter((id) => realm.get(id).owner === "player")) : null;
+    // The selection's road neighbours (of its own side) are highlighted with it.
+    const targets = sel ? new Set(realm.neighbors(sel.id).filter((id) => realm.get(id).owner === sel.owner)) : null;
     const r = Math.max(5, tilePx * 0.42);
 
-    // Hovering an enemy settlement previews the combined attack.
+    // Hovering an enemy settlement previews what your neighbouring towns' halves would do.
     let threat = null;
     if (this.hoverCell) {
       const id = realm.settlementAt(this.hoverCell.gx, this.hoverCell.gy);

@@ -773,15 +773,15 @@ class GameApp {
         out = w.claimMine(ev[1], ev[2]);
         if (out) out.gains = this.realm.reinforceFromHarvest(out.harvested);
         break;
-      case "k":
-        out = this.realm.attack(ev[1]);
+      case "k": // (former orders: towns act on their own now; old logs' orders no longer apply)
+        out = null;
         if (out && out.captured) {
           const v = this.realm.get(ev[1]);
           out.purified = this.realm.chunkSecured(v.cx, v.cy) && w.purifyChunk(v.cx, v.cy);
         }
         break;
       case "m":
-        out = this.realm.move(ev[1], ev[2]);
+        out = null;
         break;
       case "A": // the player asked the solver to sweep this province: a marker, changes nothing
         break;
@@ -927,8 +927,6 @@ class GameApp {
     }
     if (lost) this.flashToast(`👁 ${this.townList([...lostIn])} ${lostIn.size === 1 ? "is" : "are"} possessed by the Sandborn now`, "danger", 2400);
     else if (won) this.flashToast(`🏰 Your armies took ${won} town${won === 1 ? "" : "s"}`, "success", 1600);
-    const sel = r.selected !== null ? this.realm.get(r.selected) : null;
-    if (sel && sel.owner !== "player") r.selected = null;
     this.checkFall();
     this.syncHUD();
   }
@@ -987,8 +985,6 @@ class GameApp {
       }
     }
     if (lost) this.flashToast(`☠ The Sandborn burst out and possess ${this.townList([...lostIn])}!`, "danger", 2400);
-    const sel = this.renderer.selected !== null ? this.realm.get(this.renderer.selected) : null;
-    if (sel && sel.owner !== "player") this.renderer.selected = null;
     this.checkFall();
     this.syncHUD();
   }
@@ -1379,45 +1375,9 @@ class GameApp {
       return;
     }
 
-    if (v.owner === "enemy") {
-      r.selected = null;
-      const result = this.act(["k", v.id]);
-      if (!result) {
-        this.flashToast("No garrison of yours is on a road to it (each needs 2+ units; 1 stays home)", "warn", 2200);
-        return;
-      }
-      for (const id of result.from) {
-        const h = this.realm.get(id);
-        r.addPopup(h.gx, h.gy, "⚔");
-      }
-      if (result.captured) {
-        r.addPopup(v.gx, v.gy, `${result.force}>${result.defenders}`);
-        if (result.purified) {
-          this.flashToast(`✨ ${this.place(v.cx, v.cy)} exorcised — it is clean again`, "success", 2400);
-        }
-      } else {
-        r.addPopup(v.gx, v.gy, `${result.force}≤${result.defenders}`);
-        this.flashToast(`The exorcism failed: ${result.force} vs ${result.defenders}`, "danger");
-      }
-      this.syncHUD();
-      return;
-    }
-
-    // Own settlement: select / deselect / move along a road.
-    if (r.selected === null || r.selected === v.id) {
-      r.selected = r.selected === v.id ? null : v.id;
-      return;
-    }
-    const moved = this.act(["m", r.selected, v.id]);
-    if (moved) {
-      r.addPopup(v.gx, v.gy, `+${moved.sent}`);
-      r.selected = v.id;
-      this.syncHUD();
-    } else if (this.realm.neighbors(r.selected).includes(v.id)) {
-      this.flashToast("Need at least 2 units to move (1 always stays home)", "warn");
-    } else {
-      r.selected = v.id; // not on a road: just switch selection
-    }
+    // Any town: select it to see its roads and garrison. Nobody gives orders: towns act on
+    // their own, and you watch (and remember: opening land, offerings, clearing provinces).
+    r.selected = r.selected === v.id ? null : v.id;
   }
 
   settlementNear(wx, wy) {

@@ -1,10 +1,13 @@
 # Infinite Sands
 
-An endless, no-flag minesweeper that grows into a small desert kingdom.
-You sweep; your towns settle the land you open, gather what you harvest,
-and face the Sandborn your mistakes disturb. Every world comes from a seed, so
-the same seed is the same desert for everyone — which is what makes
-[legends](docs/LEGENDS.md) possible.
+An endless, no-flag minesweeper in which a lost desert kingdom rises from the sand.
+You sweep, and every cell you open brings a little more of it back: towns return to the
+land, gather what you harvest and defend themselves against the Sandborn your mistakes
+disturb. You don't command them — you remember, and watch. Every world grows from a
+seed, a single grain of sand, and the same grain raises the same desert for everyone,
+which is what makes [legends](docs/LEGENDS.md) possible.
+
+*God King, your kingdom has vanished. Desert took it…* — read the [prologue](docs/PROLOGUE.md).
 
 100% vibe-coded. With great love and respect to the classic one.
 
@@ -17,15 +20,16 @@ the same seed is the same desert for everyone — which is what makes
 - **Provinces.** The world is cut into 16×16 provinces, named from the seed (*Shi-Bida*, *Hath-Sarun*…)
   and coded by compass from the origin (`S4E1` = 4th row south, 1st column east). Cells inside are
   `A1`…`HH16`, top-left first.
-- **Kingdom mode.** Open blank land (*oases*) and towns appear on it — fixed by the land itself,
-  never by the order you open it. Each town rules the cells nearest to it, roads link touching
+- **Kingdom mode.** Open blank land and the towns that stood there rise again — fixed by the land
+  itself, never by the order you open it. Each town rules the cells nearest to it, roads link touching
   zones, and garrisons grow with blank land. Claim known mines to harvest numbers into resources
   and reinforcements.
 - **The Sandborn.** Jinn of the sand. Hit a mine and you disturb them: they strike your nearest town
   and keep coming from the breach in growing waves until its province is cleared. Towns they take
-  are possessed (amber), and possessed towns march on your heartland — exorcise them with your garrisons, or tap a breach and make an offering
-  (100 resources, and 100 more for each offering already made in that province) so they withdraw
-  for good.
+  are possessed (amber), and possessed towns march on your heartland. You give no orders: your
+  towns exorcise what they can beat on their own. What you can do is tap a breach and make an
+  offering (100 resources, and 100 more for each offering already made in that province) so they
+  withdraw for good.
 - **Relics.** Set a goal (6, 7 or 8) and collect that many cells showing that digit — Shrines,
   Seals or Crowns, each with a name. A relic counts once its province is cleared and it is yours
   (inside your town's zone, or, if sealed in a pocket too small for a town, while no possessed town

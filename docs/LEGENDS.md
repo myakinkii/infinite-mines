@@ -1,5 +1,7 @@
 # Legends of the Sandborn
 
+*Begin with the [prologue](PROLOGUE.md).*
+
 Hand-picked seeds with a story. Every legend starts at the origin (`start=0_0`) in Kingdom mode;
 the land, its towns, roads and names are fixed by the seed, so every player walks the same desert.
 Rumours are vague on purpose — the maps below are spoilers.
