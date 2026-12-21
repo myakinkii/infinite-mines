@@ -55,6 +55,29 @@ heartland, pitch-black night consumes the kingdom.
   age, and some are buried for good. Replay a legend in a later age and you will find it moved:
   not because it was wrong, but because time has passed.
 
+### Echoes
+
+The God King remembers every town he has seen in a kingdom, in any age and any save: that is
+the journal of its grain. Sand swallows sound, so an echo comes back only where something still
+stands. With **Echoes: Recall** (the default; `recall=off` in the address
+for a clean run), clearing a province brings back the echoes in the 8 provinces around
+it, if they still stand in this age (the same cell is a town seat here too). They return as
+open pockets, not yet connected: the road to them still has to be swept. While paused, the
+province map marks the echoes still to come back with ☾.
+
+How much of a kingdom carries over (towns of `5XD` within 96 cells of the centre still standing
+in the later age):
+
+| seen in | Morning | Golden Hour | Evening | Dusk |
+| --- | --- | --- | --- | --- |
+| Dawn | 37% | 44% | 25% | 20% |
+| Morning | — | 79% | 62% | 42% |
+| Golden Hour | 74% | — | 55% | 38% |
+| Evening | 79% | 74% | — | 66% |
+
+Dawn has the most towns, but they are the furthest from Dusk: scouting there remembers fewer of
+the towns that matter at the end of the day.
+
 ---
 
 ---

@@ -10,6 +10,7 @@ import { provinceTitle, townName, relicName, ageName } from "./names.js";
 import { ProvinceMap, summarizeProvinces, describeProvince } from "./minimap.js";
 import { THEMES, THEME_NAMES, T, setTheme } from "./theme.js";
 import { Saves, worldKey } from "./saves.js";
+import { Journal } from "./journal.js";
 
 class GameApp {
   constructor() {
@@ -91,6 +92,9 @@ class GameApp {
       clearedStat: document.getElementById("clearedStat"),
       chunksStat: document.getElementById("chunksStat"),
       zoomStat: document.getElementById("zoomStat"),
+      journalStat: document.getElementById("journalStat"),
+      recallSelect: document.getElementById("recallSelect"),
+      recallRow: document.getElementById("recallRow"),
       zoomInBtn: document.getElementById("zoomInBtn"),
       zoomOutBtn: document.getElementById("zoomOutBtn"),
       cellStat: document.getElementById("cellStat"),
@@ -114,6 +118,7 @@ class GameApp {
       this.ui.rulesSelect.value,
       parseInt(this.ui.goalSelect.value, 10)
     );
+    this.startMemories();
     this.won = false; // goal reached once (stays won while playing on)
     this.lastRelics = 0;
     this.lastHeld = 0;
@@ -150,12 +155,6 @@ class GameApp {
       (wx, wy) => this.handleTap(wx, wy)
     );
     this.input.act = (ev) => this.act(ev);
-    this.input.onClaim = (result) => {
-      for (const { id, units } of result.gains) {
-        const town = this.realm.get(id);
-        this.renderer.addPopup(town.gx, town.gy, `+${units}⚑`);
-      }
-    };
     this.bindUI();
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") this.renderer.selected = null;
@@ -335,7 +334,8 @@ class GameApp {
         playedMs: this.elapsedMs,
         held: w.goal ? w.relicsHeld() : 0,
         found: w.goal ? w.relics.length : 0,
-        won: this.won
+        won: this.won,
+        recalled: this.recalled
       });
       this.saved = n;
     } catch {
@@ -377,9 +377,10 @@ class GameApp {
           const h = s.header;
           const title = `${h.seed} · ${ageName(h.density, h.ramp)} · ${h.mode === "kingdom" ? "Kingdom" : "Classic"}`;
           const kind = { 6: "Shrines", 7: "Seals", 8: "Crowns" }[h.goal];
-          const goal = !h.goal
+          const memo = s.recalled ? ` · ☾ ${s.recalled} echo${s.recalled === 1 ? "" : "es"} returned` : h.recall === false ? " · clean run" : "";
+          const goal = (!h.goal
             ? "No goal (endless)"
-            : `Goal: ${h.goal} ${kind}${s.won ? " — won ✦" : ` — ${s.held || 0} held${s.found > (s.held || 0) ? `, ${s.found} found` : ""}`}`;
+            : `Goal: ${h.goal} ${kind}${s.won ? " — won ✦" : ` — ${s.held || 0} held${s.found > (s.held || 0) ? `, ${s.found} found` : ""}`}`) + memo;
           const sub = `${h.mode === "kingdom" ? `${played(s.playedMs)} played · ` : ""}${s.events.toLocaleString()} actions · saved ${ago(s.savedAt)}`;
           const mine = s.id === this.slot;
           return `<li><div class="save-what"><div class="save-title">${esc(title)}</div><div class="save-goal">${esc(goal)}</div><div class="save-sub">${esc(sub)}</div></div>` +
@@ -451,6 +452,7 @@ class GameApp {
 
   syncRulesRow() {
     this.ui.rulesRow.style.display = this.ui.modeSelect.value === "kingdom" ? "" : "none";
+    this.ui.recallRow.style.display = this.ui.rulesRow.style.display;
   }
 
   /** Warns in the New world form when the world it would start has a save (Start replaces it). */
@@ -589,6 +591,7 @@ class GameApp {
     pick(this.ui.modeSelect, q.get("mode"), ["classic", "kingdom"]);
     pick(this.ui.rulesSelect, q.get("rules"), ["live", "chunks"]);
     pick(this.ui.goalSelect, q.get("goal"), ["6", "7", "8"]);
+    pick(this.ui.recallSelect, q.get("recall"), ["on", "off"]);
     pick(this.ui.rampSelect, q.get("ramp"), Object.keys(CONFIG.DENSITY_RAMPS));
     const dens = { intermediate: "0.15625", expert: "0.20625" }[q.get("density")];
     if (dens) this.ui.densitySelect.value = dens;
@@ -611,6 +614,7 @@ class GameApp {
     q.set("density", w.density === 0.20625 ? "expert" : "intermediate");
     q.set("ramp", Object.keys(CONFIG.DENSITY_RAMPS).find((k) => CONFIG.DENSITY_RAMPS[k] === w.ramp) || "normal");
     if (w.goal) q.set("goal", String(w.goal));
+    if (w.mode === "kingdom" && !this.recall) q.set("recall", "off");
     if (w.firstClick) q.set("start", `${w.firstClick.gx}_${w.firstClick.gy}`);
     const next = `?${q.toString()}`;
     if (next !== location.search) history.replaceState(null, "", next);
@@ -636,6 +640,7 @@ class GameApp {
       this.ui.rulesSelect.value,
       parseInt(this.ui.goalSelect.value, 10)
     );
+    this.startMemories();
     this.won = false;
     this.lastRelics = 0;
     this.lastHeld = 0;
@@ -705,6 +710,8 @@ class GameApp {
     this.ui.hitsStat.textContent = this.world.hits;
     this.ui.hitsStat.classList.toggle("danger", this.world.hits > 0);
     this.ui.solvedStat.textContent = this.world.solvedChunks;
+    this.ui.journalStat.textContent = this.journal.size;
+    this.ui.journalStat.parentElement.title = `Echoes: ${this.journal.size} towns of ${formatSeed(this.world.seed)} reached in any age or save${this.recall ? "" : " (forgotten in this run: a clean run)"}`;
     this.ui.resourcesStat.textContent = this.world.balance;
     const parts = [];
     for (let d = 1; d <= 8; d++) if (this.world.resources[d]) parts.push(`${d}s ×${this.world.resources[d]}`);
@@ -735,6 +742,7 @@ class GameApp {
     // Classic mode has no settlements/roads/clusters; the logs are just discarded.
     if (w.mode === "kingdom") {
       if (this.realm.update(log)) this.syncHUD();
+      this.noteTowns();
       this.processHits(); // after the realm update, so a town founded by the same reveal counts
     } else {
       w.drainHits();
@@ -750,6 +758,7 @@ class GameApp {
   // ["A", "S1E1"] solver asked to sweep a province · ["a", x, y, fee] solver click ·
   // ["p", x, y, fee] dowsing ping · ["b", x, y, fee] lair bribed ·
   // ["k", town] attack · ["m", from, to] move ·
+  // ["R", x, y] an echo returns (a remembered town, see recallAround) ·
   // ["u"] reveal processing (towns, raids) · ["t"] kingdom tick (3 s).
   newLog() {
     const w = this.world;
@@ -761,6 +770,7 @@ class GameApp {
       density: w.density,
       ramp: this.ui.rampSelect.value,
       goal: w.goal,
+      recall: w.mode === "kingdom" ? this.recall : undefined,
       events: []
     };
   }
@@ -790,7 +800,7 @@ class GameApp {
         w.spent += ev[3] || 0;
         w.revealCell(ev[1], ev[2]);
         break;
-      case "c":
+      case "c": // a claim by hand (old logs: towns collect on their own now)
         out = w.claimMine(ev[1], ev[2]);
         if (out) out.gains = this.realm.reinforceFromHarvest(out.harvested);
         break;
@@ -803,6 +813,11 @@ class GameApp {
         break;
       case "m":
         out = null;
+        break;
+      case "R": // a remembered town returns (see recallAround): open its seat, a blank in this age
+        if (w.getCellState(ev[1], ev[2]).revealed) return null;
+        w.revealCell(ev[1], ev[2]);
+        this.recalled++;
         break;
       case "A": // the player asked the solver to sweep this province: a marker, changes nothing
         break;
@@ -873,6 +888,7 @@ class GameApp {
     this.ui.rampSelect.value = log.ramp;
     this.ui.goalSelect.value = String(log.goal);
     this.ui.densitySelect.value = String(log.density);
+    this.ui.recallSelect.value = log.recall === false ? "off" : "on";
     this.resetGame(log.density, parseInt(log.seed, 36) >>> 0);
   }
 
@@ -1097,7 +1113,7 @@ class GameApp {
     const tilePx = CONFIG.BASE_TILE * r.zoom;
     this.minimap.centerX = r.camX;
     this.minimap.centerY = r.camY;
-    this.minimapSummary = summarizeProvinces(this.world, this.world.mode === "kingdom" ? this.realm : null);
+    this.minimapSummary = summarizeProvinces(this.world, this.world.mode === "kingdom" ? this.realm : null, this.rememberedTowns());
     this.minimap.draw(this.minimapSummary, this.world.seed, { camX: r.camX, camY: r.camY, viewW: r.width / tilePx, viewH: r.height / tilePx });
   }
 
@@ -1186,7 +1202,7 @@ class GameApp {
     if (!this.mapViewOn) return;
     const r = this.renderer;
     const tilePx = CONFIG.BASE_TILE * r.zoom;
-    const summary = summarizeProvinces(this.world, this.world.mode === "kingdom" ? this.realm : null);
+    const summary = summarizeProvinces(this.world, this.world.mode === "kingdom" ? this.realm : null, this.rememberedTowns());
     this.mapView.draw(summary, this.world.seed, { camX: r.camX, camY: r.camY, viewW: r.width / tilePx, viewH: r.height / tilePx });
   }
 
@@ -1467,8 +1483,63 @@ class GameApp {
       this.flashToast(`⚔️ ${what} after a hit — ${towns}${extra}`, "warn", 2800);
     }
 
+    if (kingdom) this.recallAround(solved);
     this.checkFall();
     this.syncHUD();
+  }
+
+  // A new world: its grain's journal, and whether remembered towns return in it.
+  startMemories() {
+    this.recall = this.ui.recallSelect.value !== "off";
+    this.journal = new Journal(formatSeed(this.world.seed));
+    this.recalled = 0;
+    this.standing = new Map(); // journal seat -> stands in this age (Realm.standsAt, from the seed)
+  }
+
+  // The journal of echoes (see journal.js): every town seat this grain has shown, kept for
+  // other ages and saves. Console reruns of someone else's log are not your memories.
+  noteTowns() {
+    if (this.rerunning) return;
+    for (const seat of this.realm.seatAt.keys()) this.journal.add(seat);
+    this.journal.save();
+  }
+
+  // Remembered towns still to come back, for the province maps: [[gx, gy], ...]. None in
+  // Classic or with recall off (a clean run shows no hints).
+  rememberedTowns() {
+    if (this.world.mode !== "kingdom" || !this.recall) return [];
+    const out = [];
+    for (const seat of this.journal.seats) {
+      const gx = Math.round(seat / 1048576) + 0;
+      const gy = seat - gx * 1048576;
+      if (this.world.getCellState(gx, gy).revealed) continue;
+      let ok = this.standing.get(seat);
+      if (ok === undefined) this.standing.set(seat, (ok = this.realm.standsAt(gx, gy)));
+      if (ok) out.push([gx, gy]);
+    }
+    return out;
+  }
+
+  // Recall: a cleared province brings back the remembered towns in the 8 provinces around it
+  // that still stand in this age. Logged as "R" events, so replays need no journal.
+  recallAround(solved) {
+    if (!this.recall || this.replaying || this.rerunning || this.journal.size === 0) return;
+    const size = CONFIG.CHUNK_SIZE;
+    const near = new Set();
+    for (const c of solved) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) near.add(`${c.cx + dx},${c.cy + dy}`);
+    const back = [];
+    for (const seat of this.journal.seats) {
+      const gx = Math.round(seat / 1048576) + 0; // (+ 0: no -0 in the log)
+      const gy = seat - gx * 1048576;
+      if (!near.has(`${Math.floor(gx / size)},${Math.floor(gy / size)}`)) continue;
+      if (this.world.getCellState(gx, gy).revealed || !this.realm.standsAt(gx, gy)) continue;
+      if (this.act(["R", gx, gy])) back.push([gx, gy]);
+    }
+    if (!back.length) return;
+    for (const [gx, gy] of back) this.renderer.addPopup(gx, gy, "☾");
+    const names = back.map(([gx, gy]) => townName(this.world.seed, gx, gy));
+    const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+    this.flashToast(`☾ ${names.length === 1 ? "An echo returns" : "Echoes return"}: ${list}`, "success", 3200);
   }
 
   fall() {

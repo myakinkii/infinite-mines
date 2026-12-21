@@ -6,14 +6,17 @@ import { CONFIG, provinceName } from "./config.js";
 import { T, rgba } from "./theme.js";
 import { provinceTitle } from "./names.js";
 
-/** Per-province facts from the world and realm. Map key: "cx,cy". */
-export function summarizeProvinces(world, realm) {
+/**
+ * Per-province facts from the world and realm. Map key: "cx,cy". `memories`: remembered towns
+ * (journal of echoes) that stand in this age and have not come back yet, as [gx, gy] pairs.
+ */
+export function summarizeProvinces(world, realm, memories = []) {
   const out = new Map();
   const get = (cx, cy) => {
     const key = `${cx},${cy}`;
     let p = out.get(key);
     if (!p) {
-      p = { cx, cy, cleared: 0, solved: false, visited: false, lair: false, player: 0, enemy: 0, playerUnits: 0, enemyUnits: 0, relics: 0, held: 0 };
+      p = { cx, cy, cleared: 0, solved: false, visited: false, lair: false, player: 0, enemy: 0, playerUnits: 0, enemyUnits: 0, relics: 0, held: 0, memories: [] };
       out.set(key, p);
     }
     return p;
@@ -42,6 +45,7 @@ export function summarizeProvinces(world, realm) {
       }
     }
   }
+  for (const [gx, gy] of memories) get(Math.floor(gx / size), Math.floor(gy / size)).memories.push(gx, gy);
   for (const r of world.relics) {
     const p = get(Math.floor(r.gx / size), Math.floor(r.gy / size));
     p.relics++;
@@ -165,6 +169,16 @@ export class ProvinceMap {
           ctx.fillStyle = T.owner.enemy;
           ctx.fillRect(x + gw, y + w - bh, w - gw, bh);
         }
+        // Echoes: a ☾ on each seat, where it stands.
+        if (p.memories.length) {
+          if (!p.visited) {
+            ctx.strokeStyle = rgba("text", 0.28); // unexplored, but remembered
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x + 0.5, y + 0.5, w - 1, w - 1);
+          }
+          ctx.font = `700 ${Math.max(10, Math.floor(tile * 0.2))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          for (let i = 0; i < p.memories.length; i += 2) this.haloText("☾", toX(p.memories[i] + 0.5), toY(p.memories[i + 1] + 0.5), T.text);
+        }
         // Lair: red frame and skull.
         if (p.lair) {
           ctx.strokeStyle = T.danger;
@@ -231,5 +245,7 @@ export function describeProvince(p, seed, cx, cy) {
   if (p && p.player) parts.push(`yours ${p.playerUnits} in ${towns(p.player)}`);
   if (p && p.enemy) parts.push(`Sandborn ${p.enemyUnits} in ${towns(p.enemy)}`);
   if (p && p.relics) parts.push(`★ ${p.held}/${p.relics} relic${p.relics === 1 ? "" : "s"} held`);
+  const m = p ? p.memories.length / 2 : 0;
+  if (m) parts.push(`☾ ${m} echo${m === 1 ? "" : "es"}`);
   return parts.join(" · ");
 }

@@ -281,10 +281,9 @@ class Realm {
     return { captured, force, defenders, side, target: targetId, from: from.map((c) => c.id) };
   }
 
-  // Nearest mine (to the seat) that `town` may claim, bordering its own land.
-  nearestClaim(town) {
-    let best = null;
-    let bestD = Infinity;
+  // Every mine that `town` may claim, bordering its own land: nearest to the seat first.
+  claimSpots(town) {
+    const spots = [];
     const seen = new Set();
     for (let i = 0; i < town.xs.length; i++) {
       for (let dy = -1; dy <= 1; dy++) {
@@ -294,16 +293,11 @@ class Realm {
           const k = packCell(x, y);
           if (seen.has(k)) continue;
           seen.add(k);
-          if (!this.world.canClaim(x, y, town.owner)) continue;
-          const d = (x - town.gx) ** 2 + (y - town.gy) ** 2;
-          if (d < bestD || (d === bestD && (x < best.gx || (x === best.gx && y < best.gy)))) {
-            bestD = d;
-            best = { gx: x, gy: y };
-          }
+          if (this.world.canClaim(x, y, town.owner)) spots.push({ gx: x, gy: y, d: (x - town.gx) ** 2 + (y - town.gy) ** 2 });
         }
       }
     }
-    return best;
+    return spots.sort((a, b) => a.d - b.d || a.gx - b.gx || a.gy - b.gy);
   }
 
   /**
@@ -313,7 +307,8 @@ class Realm {
    * wave, an attack by either side) wakes every town within 2 roads of it, for this tick:
    *   assist - an awake town sends half one road towards the attacked town (into it, if it is theirs).
    * The Sandborn also march on the heartland (2b).
-   * Every other town collects (claims the nearest mine on its land, harvest -> units).
+   * Every town collects: it claims every mine on its land that is ready (harvest -> units),
+   * so a mine cleared next to a town is that town's by the next tick, green or possessed.
    * Resolution: collects, moves, upkeep, festering, waves, then attacks (side order alternates).
    * Attacks and waves this tick wake towns for the next one. Returns a list of events.
    */
@@ -433,16 +428,15 @@ class Realm {
       }
     }
 
-    // 3. Collect: every town not fighting or assisting claims the nearest mine on its land.
+    // 3. Collect: every town claims every mine on its land that is ready (the God King only
+    // observes: nobody claims by hand). Clearing next to possessed towns feeds them.
     for (const c of towns) {
-      if (busy.has(c.id)) continue;
-      const spot = this.nearestClaim(c);
-      if (!spot) continue;
-      const res = this.world.claimMine(spot.gx, spot.gy, c.owner);
-      if (!res) continue;
-      busy.add(c.id);
-      const gains = this.reinforceFromHarvest(res.harvested, c.owner);
-      events.push({ kind: "collect", side: c.owner, town: c.id, spot, value: res.value, gains });
+      for (const spot of this.claimSpots(c)) {
+        const res = this.world.claimMine(spot.gx, spot.gy, c.owner);
+        if (!res) continue; // a neighbour got it first
+        const gains = this.reinforceFromHarvest(res.harvested, c.owner);
+        events.push({ kind: "collect", side: c.owner, town: c.id, spot, value: res.value, gains });
+      }
     }
 
     // 4. Upkeep (idle decay). Towns in a fully cleared chunk where every town is
@@ -587,6 +581,37 @@ class Realm {
       for (const s of this.regionSeats(region)) sites.add(s);
     }
     return sites;
+  }
+
+  /**
+   * Whether a town stands on (gx, gy) in this world, opened or not: the cell is in a blank
+   * region (straight from the seed) that seats a town exactly there. A seat is a blank, so
+   * opening it is always safe. Used to bring back echoes (see Journal).
+   */
+  standsAt(gx, gy, maxCells = 20000) {
+    const w = this.world;
+    const isBlank = (x, y) => {
+      if (w.mineAt(x, y)) return false;
+      for (const [dx, dy] of NEIGHBORS_8) if (w.mineAt(x + dx, y + dy)) return false;
+      return true;
+    };
+    if (!isBlank(gx, gy)) return false;
+    const start = packCell(gx, gy);
+    const region = [start];
+    const seen = new Set(region);
+    for (let h = 0; h < region.length; h++) {
+      if (region.length > maxCells) return false;
+      const x = Math.round(region[h] / 1048576);
+      const y = region[h] - x * 1048576;
+      for (const [dx, dy] of NEIGHBORS_8) {
+        const k = packCell(x + dx, y + dy);
+        if (!seen.has(k) && isBlank(x + dx, y + dy)) {
+          seen.add(k);
+          region.push(k);
+        }
+      }
+    }
+    return region.length >= CONFIG.TOWN_MIN_BLANKS && this.regionSeats(region).includes(start);
   }
 
   /**

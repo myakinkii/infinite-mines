@@ -22,6 +22,7 @@ Does not matter anymore tho.
 So you're bringing back these mirages of the land you once loved with people once were your kin from the sand they've become.
 To observe, to recollect.
 To visit it again place by place, road after road, town after town.
+But now as a complete stranger clinging back to echoes of what once stood there.
 To find the relics of the past, get the memory back and restore your glory.
 And become remembered.
 

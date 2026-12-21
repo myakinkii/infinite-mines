@@ -175,7 +175,7 @@ class BoardRenderer {
           // Kept subtle so towns claiming nearby do not pull the eye while sweeping.
           const t = Math.min(1, Math.max(0, (world.densityAt(gx, gy) - dStart) / dSpan));
           const tint = pal().lut[Math.round(t * (DENSITY_LUT_SIZE - 1))];
-          ctx.fillStyle = isHovered && state.claimable ? mixHex(tint, T.good, 0.18) : tint;
+          ctx.fillStyle = tint;
           ctx.beginPath();
           ctx.roundRect(sx + pad, sy + pad, size, size, Math.max(2, tilePx * 0.14));
           ctx.fill();

@@ -1,6 +1,5 @@
-// InputController: taps, swipes, panning and pinch zoom.
+// InputController: taps, swipes, panning and wheel zoom (the God King only observes: no claims by hand).
 import { CONFIG } from "./config.js";
-import { walkLine } from "./grid.js";
 
 class InputController {
   constructor(canvas, world, renderer, onStateChange, onTap) {
@@ -9,7 +8,6 @@ class InputController {
     this.renderer = renderer;
     this.onStateChange = onStateChange;
     this.onTap = onTap; // (worldX, worldY) float coords; fired for a click without drag on open ground
-    this.onClaim = null; // (result) after a successful claim
     this.act = null; // (event) applies and logs a world change (set by GameApp)
     this.isFrozen = () => false; // paused: only panning/zooming is allowed
     this.isTargeting = () => false; // solver armed: a tap picks a province instead of revealing
@@ -57,16 +55,9 @@ class InputController {
     this.renderer.hoverCell = cell; // touch has no hover: the last tapped cell shows in the HUD
     const state = this.world.getCellState(cell.gx, cell.gy);
     const panButton = e.button === 1 || e.button === 2 || this.spacePressed || this.isFrozen() || this.isTargeting();
-    if (!panButton && state.claimable) {
-      // Claim gesture: tap a claimable mine, or swipe to claim every one you cross.
-      this.gestureMode = "claim";
-      this.lastSwipeCell = cell;
-      this.renderer.addTrailPoint(e.clientX, e.clientY);
-      this.claim(cell.gx, cell.gy);
-      this.onStateChange();
-    } else if (panButton || state.revealed || state.disabled || state.exploded || state.claimed || state.known) {
-      // open land, or a mine you already know (known, claimed, hit): there is nothing to
-      // reveal here, so a drag from it pans instead of swiping into the unexplored sand
+    if (panButton || state.revealed || state.disabled || state.exploded || state.claimed || state.known || state.claimable) {
+      // open land, or a mine you already know (known, ready, claimed, hit): there is nothing to
+      // reveal here (ready mines are the towns' to collect), so a drag from it pans instead of swiping into the unexplored sand
       this.gestureMode = "pan";
       this.canvas.style.cursor = "grabbing";
     } else {
@@ -86,13 +77,6 @@ class InputController {
       const tilePx = CONFIG.BASE_TILE * this.renderer.zoom;
       this.renderer.camX -= (e.clientX - this.lastScreenX) / tilePx;
       this.renderer.camY -= (e.clientY - this.lastScreenY) / tilePx;
-    } else if (this.gestureMode === "claim") {
-      this.renderer.addTrailPoint(e.clientX, e.clientY);
-      if (this.lastSwipeCell && (cell.gx !== this.lastSwipeCell.gx || cell.gy !== this.lastSwipeCell.gy)) {
-        walkLine(this.lastSwipeCell.gx, this.lastSwipeCell.gy, cell.gx, cell.gy, (x, y) => this.claim(x, y));
-        this.lastSwipeCell = cell;
-        this.onStateChange();
-      }
     } else if (this.gestureMode === "swipe") {
       this.renderer.addTrailPoint(e.clientX, e.clientY);
       if (this.lastSwipeCell && (cell.gx !== this.lastSwipeCell.gx || cell.gy !== this.lastSwipeCell.gy)) {
@@ -103,12 +87,6 @@ class InputController {
     }
     this.lastScreenX = e.clientX;
     this.lastScreenY = e.clientY;
-  }
-  claim(gx, gy) {
-    const result = this.act(["c", gx, gy]);
-    if (!result) return;
-    this.renderer.addPopup(gx, gy, `+${result.value}`);
-    if (this.onClaim) this.onClaim(result);
   }
   endGesture(e) {
     if (e.pointerId !== this.activePointerId) return;

@@ -22,8 +22,8 @@ which is what makes [legends](docs/LEGENDS.md) possible.
   `A1`…`HH16`, top-left first.
 - **Kingdom mode.** Open blank land and the towns that stood there rise again — fixed by the land
   itself, never by the order you open it. Each town rules the cells nearest to it, roads link touching
-  zones, and garrisons grow with blank land. Claim known mines to harvest numbers into resources
-  and reinforcements.
+  zones, and garrisons grow with blank land. Every tick each town collects the cleared mines on its
+  land, harvesting their numbers into memories and reinforcements — the possessed ones too.
 - **The Sandborn.** Jinn of the sand. Hit a mine and you disturb them: they strike your nearest town
   and keep coming from the breach in growing waves until its province is cleared. Towns they take
   are possessed (amber), and possessed towns march on your heartland. You give no orders: your

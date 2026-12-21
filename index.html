@@ -61,6 +61,10 @@
         <span class="stat-label"><i class="ico" aria-hidden="true">☀</i><span class="lbl">Age</span></span>
         <span class="stat-value" id="ageStat">—</span>
       </div>
+      <div class="stat kingdom-only" id="journalBox" title="Echoes: towns of this grain reached in any age or save">
+        <span class="stat-label"><i class="ico" aria-hidden="true">☾</i><span class="lbl">Echoes</span></span>
+        <span class="stat-value" id="journalStat">0</span>
+      </div>
       <div class="stat" title="Mine density at the centre of the screen">
         <span class="stat-label"><i class="ico" aria-hidden="true">▦</i><span class="lbl">Density</span></span>
         <span class="stat-value" id="densityStat">0%</span>
@@ -121,6 +125,12 @@
             <option value="6">6 sixes — common</option>
             <option value="7">7 sevens — epic</option>
             <option value="8">8 eights — legendary</option>
+          </select>
+        </label>
+        <label id="recallRow">Echoes
+          <select id="recallSelect" title="Towns you reached in this grain, in any age or save, come back when a province next to them is cleared (if they still stand in this age)">
+            <option value="on" selected>Recall — towns you reached before return</option>
+            <option value="off">Forget — a clean run</option>
           </select>
         </label>
         <label>Starting density
@@ -305,10 +315,10 @@
         <dl>
           <dt>Towns</dt><dd>Founded on open pockets with blank cells; the coloured land around each is its zone</dd>
           <dt>Tap a town</dt><dd>See its roads and garrison. You give no orders: the towns defend themselves, and you watch — and help by remembering more land, clearing provinces and making offerings</dd>
-          <dt>Tap a green-ringed mine</dt><dd>Claim it: the 2+ numbers around it become units</dd>
-          <dt>Every 3 s</dt><dd>Towns collect. Any town attacks a neighbouring enemy town with half its garrison when the halves of its side's neighbours win. When a town is attacked, every town within 2 roads wakes and sends half towards the fight if it is in danger. And every 15 s each possessed town sends half its garrison a road closer to your heartland</dd>
+          <dt>Every 3 s</dt><dd>Towns collect every cleared mine on their land (green-ringed): the 2+ numbers around it become units, yours or the Sandborn's. Any town attacks a neighbouring enemy town with half its garrison when the halves of its side's neighbours win. When a town is attacked, every town within 2 roads wakes and sends half towards the fight if it is in danger. And every 15 s each possessed town sends half its garrison a road closer to your heartland</dd>
           <dt>Hitting a mine</dt><dd>Disturbs the Sandborn: they strike the nearest town, then come back from the breach in stronger waves every 15 s until its province is cleared</dd>
           <dt>Upkeep</dt><dd>Green towns lose 1 unit every 15 s, except in fully cleared chunks where all towns are yours: keep sweeping</dd>
+          <dt>☾ Echoes</dt><dd>Every town you reach is remembered for its grain, in any age and any save. Sand swallows sound: an echo comes back only where something still stands. When you clear a province, the echoes in the 8 provinces around it return as open pockets, if the same cell seats a town in this age too. They are not connected yet: sweep the road to them. While paused, the map shows the echoes still to come back (☾). New world → Echoes: Forget for a clean run</dd>
           <dt>The fall</dt><dd>Lose every town in the 4 heartland chunks around the origin and the kingdom falls</dd>
         </dl>
       </section>
