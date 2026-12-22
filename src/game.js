@@ -278,7 +278,7 @@ class GameApp {
       if (!this.world.firstMoveDone) return this.flashToast("Open a cell first", "warn", 1600);
       const fee = this.pingFee();
       if (fee > this.world.balance) {
-        return this.flashToast(`🔮 Dowsing costs ${fee} resources now — claim some mines first`, "warn", 2400);
+        return this.flashToast(`🔮 Dowsing costs ${fee} memories now — your towns gather them from the land you clear`, "warn", 2400);
       }
       this.armPing(true);
     });
@@ -716,8 +716,8 @@ class GameApp {
     const parts = [];
     for (let d = 1; d <= 8; d++) if (this.world.resources[d]) parts.push(`${d}s ×${this.world.resources[d]}`);
     this.ui.resourcesBox.title =
-      `Resources: ${this.world.claimedTotal} harvested${parts.length ? " (" + parts.join(", ") + ")" : ""}` +
-      `, ${this.world.spent} spent on the solver`;
+      `Memories: ${this.world.claimedTotal} gathered${parts.length ? " (" + parts.join(", ") + ")" : ""}` +
+      `, ${this.world.spent} spent on the solver, pings and offerings`;
     if (this.world.hits > this.lastHits) this.flashToast("💥 Mine hit — keep going!", "danger");
     this.lastHits = this.world.hits;
   }
@@ -1298,7 +1298,7 @@ class GameApp {
   ping(cell) {
     this.armPing(false);
     const fee = this.pingFee();
-    if (fee > this.world.balance) return this.flashToast(`🔮 Not enough resources (${fee})`, "warn", 2000);
+    if (fee > this.world.balance) return this.flashToast(`🔮 Not enough memories (${fee})`, "warn", 2000);
     const p = this.act(["p", cell.gx, cell.gy, fee]);
     if (!p) return this.flashToast(`🔮 No unopened relic within ${CONFIG.PING_RADIUS} cells`, "warn", 2400);
     const names = ["E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW", "N", "NNE", "NE", "ENE"];
@@ -1325,7 +1325,7 @@ class GameApp {
       return;
     }
     if (this.world.mode === "kingdom" && this.world.balance < CONFIG.ASSIST_FEE) {
-      this.flashToast(`🧭 The solver costs ${CONFIG.ASSIST_FEE} resources per click — claim some mines first`, "warn", 2400);
+      this.flashToast(`🧭 The solver costs ${CONFIG.ASSIST_FEE} memories per click — your towns gather them from the land you clear`, "warn", 2400);
       return;
     }
     const size = CONFIG.CHUNK_SIZE;
@@ -1387,7 +1387,7 @@ class GameApp {
     const [x, y] = a.queue[best];
     const fee = this.world.mode === "kingdom" ? CONFIG.ASSIST_FEE : 0;
     if (this.world.balance < fee) {
-      this.stopAssist(`🧭 ${name}: out of resources (${fee} per click)`);
+      this.stopAssist(`🧭 ${name}: out of memories (${fee} per click)`);
       return;
     }
     if (fee) this.renderer.addPopup(x, y, `−${fee}`, true);
@@ -1569,8 +1569,9 @@ class GameApp {
     this.renderer.selected = null;
     const w = this.world;
     this.ui.fallenStats.innerHTML =
-      `Seed <b>${formatSeed(w.seed)}</b> · cleared ${w.clearedCount} · solved ${w.solvedChunks} · ` +
-      `resources ${w.claimedTotal} · Sandborn harvest ${w.enemyHarvest} · ` +
+      `Grain <b>${formatSeed(w.seed)}</b> · observed ${w.clearedCount} · restored ${w.solvedChunks} · ` +
+      `memories ${w.claimedTotal} · taken by the sand ${w.enemyHarvest} · ` +
+      (this.recalled ? `echoes answered ${this.recalled} · ` : "") +
       `lasted ${this.ui.clockStat.textContent}`;
     this.ui.fallen.classList.add("show");
   }
@@ -1625,8 +1626,11 @@ class GameApp {
     const names = { 6: "6 sixes", 7: "7 sevens", 8: "8 eights" };
     this.ui.victoryTitle.textContent = `Victory — ${names[w.goal]}`;
     this.ui.victoryStats.innerHTML =
-      `Seed <b>${formatSeed(w.seed)}</b> · time ${this.ui.clockStat.textContent} · cleared ${w.clearedCount} · ` +
-      `hits ${w.hits}` + (w.mode === "kingdom" ? ` · towns ${this.realm.settlements().filter((c) => c.owner === "player").length}` : "");
+      `Grain <b>${formatSeed(w.seed)}</b> · time ${this.ui.clockStat.textContent} · observed ${w.clearedCount} · ` +
+      `hits ${w.hits}` +
+      (w.mode === "kingdom"
+        ? ` · towns ${this.realm.settlements().filter((c) => c.owner === "player").length}` + (this.recalled ? ` · echoes answered ${this.recalled}` : "")
+        : "");
     this.renderer.selected = null;
     // a replay (restoring a save, or a rerun) only re-wins: you have seen this dialog already
     if (!this.replaying && !this.rerunning) this.openModal(this.ui.victoryModal);

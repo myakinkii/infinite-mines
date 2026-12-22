@@ -28,7 +28,7 @@ which is what makes [legends](docs/LEGENDS.md) possible.
   and keep coming from the breach in growing waves until its province is cleared. Towns they take
   are possessed (amber), and possessed towns march on your heartland. You give no orders: your
   towns exorcise what they can beat on their own. What you can do is tap a breach and make an
-  offering (100 resources, and 100 more for each offering already made in that province) so they
+  offering (100 memories, and 100 more for each offering already made in that province) so they
   withdraw for good.
 - **Relics.** Set a goal (6, 7 or 8) and collect that many cells showing that digit — Shrines,
   Seals or Crowns, each with a name. A relic counts once its province is cleared and it is yours
@@ -45,8 +45,8 @@ which is what makes [legends](docs/LEGENDS.md) possible.
 | ⌖ | Back to the origin |
 | ⚙ | View: roads, clusters (zones), seams (province grid), the corner map |
 | ? | Help |
-| 🔮 | *(Kingdom)* Dowse: tap a spot, a compass cone points towards the nearest unopened relic (10, 20, 30… resources) |
-| 🧭 | *(Kingdom)* Solver: tap a province, it opens every provably safe cell there, slowly (3 resources a click) — never guessing, never crossing the border |
+| 🔮 | *(Kingdom)* Dowse: tap a spot, a compass cone points towards the nearest unopened relic (10, 20, 30… memories) |
+| 🧭 | *(Kingdom)* Solver: tap a province, it opens every provably safe cell there, slowly (3 memories a click) — never guessing, never crossing the border |
 
 On desktop the **province map** sits in the corner (key **M**): click or drag to move, scroll to zoom.
 
