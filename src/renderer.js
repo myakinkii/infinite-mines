@@ -53,6 +53,8 @@ class BoardRenderer {
     this.hoverCell = null;
     this.trail = [];
     this.popups = []; // floating "+N" texts: { gx, gy, text, t }
+    this.grounds = new Map(); // town id -> { key, cells: packed[] }: the town's own cells (townGround)
+    this.echoes = []; // [gx, gy] seats of echoes that stir: tap to call (GameApp.refreshEchoes)
   }
 
   resize() {
@@ -216,6 +218,7 @@ class BoardRenderer {
 
     const kingdom = world.mode === "kingdom";
     if (this.showSeams) this.renderProvinceLabels(minGx, maxGx, minGy, maxGy, tilePx);
+    if (kingdom) this.renderTownGrounds(minGx, maxGx, minGy, maxGy, tilePx);
     if (kingdom && this.showRoads) this.renderRoads(minGx, maxGx, minGy, maxGy, tilePx);
     if (kingdom || (this.assistTarget && this.assistTarget())) this.renderChunkBorders(minGx, maxGx, minGy, maxGy, tilePx);
 
@@ -254,6 +257,7 @@ class BoardRenderer {
 
     if (kingdom) this.renderVertices(minGx, maxGx, minGy, maxGy, tilePx);
     if (world.relics.length) this.renderRelics(minGx, maxGx, minGy, maxGy, tilePx);
+    if (this.echoes.length) this.renderEchoes(minGx, maxGx, minGy, maxGy, tilePx, now);
     if (world.pings.length) this.renderPings(tilePx, now);
     if (lairs.length) {
       // Active lairs: pulsing amber halo until their chunk is cleared.
@@ -427,6 +431,41 @@ class BoardRenderer {
     ctx.restore();
   }
 
+  // Echoes that stir: a slow pale-moonlight glow and a ☾ on the hidden seat, until called.
+  renderEchoes(minGx, maxGx, minGy, maxGy, tilePx, now) {
+    const { ctx, camX, camY, width, height } = this;
+    const breath = 0.5 + 0.5 * Math.sin(now / 650);
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `700 ${Math.max(9, Math.floor(tilePx * 0.62))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    for (const [gx, gy] of this.echoes) {
+      if (gx < minGx - 1 || gx > maxGx + 1 || gy < minGy - 1 || gy > maxGy + 1) continue;
+      const x = (gx + 0.5 - camX) * tilePx + width / 2;
+      const y = (gy + 0.5 - camY) * tilePx + height / 2;
+      const r = tilePx * (1.05 + 0.25 * breath);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, rgba("echo", 0.75));
+      g.addColorStop(0.45, rgba("echo", 0.3));
+      g.addColorStop(1, rgba("echo", 0));
+      ctx.globalAlpha = 0.65 + 0.35 * breath;
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.55 + 0.35 * breath;
+      ctx.strokeStyle = T.echoInk;
+      ctx.lineWidth = Math.max(1, tilePx * 0.05);
+      ctx.beginPath();
+      ctx.arc(x, y, tilePx * 0.46, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = T.echoInk;
+      ctx.fillText("☾", x, y + tilePx * 0.02);
+    }
+    ctx.restore();
+  }
+
   renderRelics(minGx, maxGx, minGy, maxGy, tilePx) {
     const { ctx, camX, camY, width, height, world } = this;
     ctx.save();
@@ -492,6 +531,74 @@ class BoardRenderer {
     ctx.globalAlpha = 0.55;
     ctx.lineWidth = Math.max(1.5, tilePx * 0.16);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  // A town's own ground: the blank cells of its zone nearest its seat (walking from it), one per
+  // TOWN_GROUND_BLANKS blanks; the rest of its land is the outskirts. Denser ages have smaller
+  // pockets, so the same town takes less ground there. Cached until its zone changes.
+  townGround(v) {
+    const key = `${v.gx},${v.gy}|${v.size}|${v.blanks}`;
+    const hit = this.grounds.get(v.id);
+    if (hit && hit.key === key) return hit.cells;
+    const { world, realm } = this;
+    const want = Math.max(1, Math.min(CONFIG.TOWN_GROUND_MAX, Math.round(v.blanks / CONFIG.TOWN_GROUND_BLANKS)));
+    const pack = (x, y) => x * 1048576 + y;
+    const cells = [pack(v.gx, v.gy)];
+    const seen = new Set(cells);
+    for (let h = 0; h < cells.length && cells.length < want; h++) {
+      const x = Math.round(cells[h] / 1048576);
+      const y = cells[h] - x * 1048576;
+      // nearest first: edges before corners, so the ground stays round
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        const k = pack(nx, ny);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        if (realm.idAt(nx, ny) !== v.id || !world.getCellState(nx, ny).revealed || world.countAdjacentMines(nx, ny) !== 0) continue;
+        cells.push(k);
+        if (cells.length >= want) break;
+      }
+    }
+    this.grounds.set(v.id, { key, cells });
+    return cells;
+  }
+
+  renderTownGrounds(minGx, maxGx, minGy, maxGy, tilePx) {
+    const { ctx, camX, camY, width, height, realm } = this;
+    const reach = CONFIG.TOWN_GROUND_MAX;
+    const lw = Math.max(1.25, tilePx * 0.06);
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineWidth = lw;
+    for (const v of realm.settlements()) {
+      if (v.gx < minGx - reach || v.gx > maxGx + reach || v.gy < minGy - reach || v.gy > maxGy + reach) continue;
+      const cells = this.townGround(v);
+      const own = new Set(cells);
+      const fill = new Path2D();
+      const edge = new Path2D();
+      for (const k of cells) {
+        const x = Math.round(k / 1048576);
+        const y = k - x * 1048576;
+        const sx = (x - camX) * tilePx + width / 2;
+        const sy = (y - camY) * tilePx + height / 2;
+        fill.rect(sx, sy, tilePx, tilePx);
+        // Outline only where the ground ends, so it reads as one piece of land, not as tiles.
+        if (!own.has(k - 1)) { edge.moveTo(sx, sy); edge.lineTo(sx + tilePx, sy); }
+        if (!own.has(k + 1)) { edge.moveTo(sx, sy + tilePx); edge.lineTo(sx + tilePx, sy + tilePx); }
+        if (!own.has(k - 1048576)) { edge.moveTo(sx, sy); edge.lineTo(sx, sy + tilePx); }
+        if (!own.has(k + 1048576)) { edge.moveTo(sx + tilePx, sy); edge.lineTo(sx + tilePx, sy + tilePx); }
+      }
+      const color = T.owner[v.owner];
+      const neutral = v.owner === "neutral";
+      ctx.fillStyle = color;
+      ctx.globalAlpha = neutral ? 0.08 : 0.14;
+      ctx.fill(fill);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = neutral ? 0.45 : 0.75;
+      ctx.stroke(edge);
+    }
     ctx.restore();
   }
 

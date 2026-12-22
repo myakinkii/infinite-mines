@@ -750,15 +750,16 @@ class GameApp {
     }
     // After the road graph, so settlements founded by the clearing reveal get settled too.
     this.processSolved();
+    if (w.mode === "kingdom") this.refreshEchoes(); // after the cleared-province toast
   }
 
   // ---- Action log (game.log): every world change in order, for exact reruns (game.replay) ----
   // Events: ["r", x, y, tag] tap reveal · ["l", x0, y0, x1, y1, tags] swipe segment · ["c", x, y] claim ·
-  // (tags, see clickTag: s first click · d deducible · g guess · b blind · m provable mine)
+  // (tags, see clickTag: s first click · d deducible · g guess · b blind · m provable mine · e echo)
   // ["A", "S1E1"] solver asked to sweep a province · ["a", x, y, fee] solver click ·
   // ["p", x, y, fee] dowsing ping · ["b", x, y, fee] lair bribed ·
   // ["k", town] attack · ["m", from, to] move ·
-  // ["R", x, y] an echo returns (a remembered town, see recallAround) ·
+  // ["R", x, y] an echo returned by itself (old logs) ·
   // ["u"] reveal processing (towns, raids) · ["t"] kingdom tick (3 s).
   newLog() {
     const w = this.world;
@@ -814,7 +815,7 @@ class GameApp {
       case "m":
         out = null;
         break;
-      case "R": // a remembered town returns (see recallAround): open its seat, a blank in this age
+      case "R": // old logs: an echo returned by itself (now it is called by a tap, see refreshEchoes)
         if (w.getCellState(ev[1], ev[2]).revealed) return null;
         w.revealCell(ev[1], ev[2]);
         this.recalled++;
@@ -845,9 +846,11 @@ class GameApp {
     return out;
   }
 
-  // "s" first click · "d" deducible · "g" guess next to numbers · "b" blind · "m" a provable mine.
+  // "s" first click · "d" deducible · "g" guess next to numbers · "b" blind · "m" a provable mine ·
+  // "e" an echo called (a remembered seat: safe).
   clickTag(x, y) {
     if (!this.world.firstMoveDone) return "s";
+    if (this.stirring && this.stirring.has(x * 1048576 + y)) return "e";
     return classifyCell(this.assistView(), x, y, CONFIG.CHUNK_SIZE);
   }
 
@@ -1483,7 +1486,6 @@ class GameApp {
       this.flashToast(`⚔️ ${what} after a hit — ${towns}${extra}`, "warn", 2800);
     }
 
-    if (kingdom) this.recallAround(solved);
     this.checkFall();
     this.syncHUD();
   }
@@ -1494,6 +1496,8 @@ class GameApp {
     this.journal = new Journal(formatSeed(this.world.seed));
     this.recalled = 0;
     this.standing = new Map(); // journal seat -> stands in this age (Realm.standsAt, from the seed)
+    this.stirring = new Map(); // seat -> [gx, gy]: echoes glowing on the board (refreshEchoes)
+    if (this.renderer) this.renderer.echoes = [];
   }
 
   // The journal of echoes (see journal.js): every town seat this grain has shown, kept for
@@ -1520,26 +1524,44 @@ class GameApp {
     return out;
   }
 
-  // Recall: a cleared province brings back the remembered towns in the 8 provinces around it
-  // that still stand in this age. Logged as "R" events, so replays need no journal.
-  recallAround(solved) {
-    if (!this.recall || this.replaying || this.rerunning || this.journal.size === 0) return;
-    const size = CONFIG.CHUNK_SIZE;
-    const near = new Set();
-    for (const c of solved) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) near.add(`${c.cx + dx},${c.cy + dy}`);
-    const back = [];
-    for (const seat of this.journal.seats) {
-      const gx = Math.round(seat / 1048576) + 0; // (+ 0: no -0 in the log)
-      const gy = seat - gx * 1048576;
-      if (!near.has(`${Math.floor(gx / size)},${Math.floor(gy / size)}`)) continue;
-      if (this.world.getCellState(gx, gy).revealed || !this.realm.standsAt(gx, gy)) continue;
-      if (this.act(["R", gx, gy])) back.push([gx, gy]);
+  // Echoes stir: a remembered town that stands in this age (not open yet) wakes once a province
+  // next to it (8 around) is cleared, and glows on its seat (renderer.echoes) until called: a seat
+  // is a blank, so tapping it is a safe reveal, logged like any other. Nothing here is logged:
+  // the glow is only a hint, worked out again from the journal after a restore.
+  refreshEchoes() {
+    const prev = this.stirring || new Map();
+    const now = new Map();
+    if (this.world.mode === "kingdom" && this.recall && this.journal.size) {
+      for (const [gx, gy] of this.rememberedTowns()) {
+        const cx = Math.floor(gx / CONFIG.CHUNK_SIZE);
+        const cy = Math.floor(gy / CONFIG.CHUNK_SIZE);
+        let near = false;
+        for (let dy = -1; dy <= 1 && !near; dy++) {
+          for (let dx = -1; dx <= 1 && !near; dx++) {
+            const ch = (dx || dy) && this.world.chunks.get(this.world.chunkKey(cx + dx, cy + dy));
+            near = !!(ch && ch.disabled);
+          }
+        }
+        if (near) now.set(gx * 1048576 + gy, [gx, gy]);
+      }
     }
-    if (!back.length) return;
-    for (const [gx, gy] of back) this.renderer.addPopup(gx, gy, "☾");
-    const names = back.map(([gx, gy]) => townName(this.world.seed, gx, gy));
-    const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
-    this.flashToast(`☾ ${names.length === 1 ? "An echo returns" : "Echoes return"}: ${list}`, "success", 3200);
+    this.stirring = now;
+    this.renderer.echoes = [...now.values()];
+    const quiet = this.replaying || this.rerunning;
+    const answered = [...prev.keys()].filter((k) => !now.has(k) && this.world.getCellState(prev.get(k)[0], prev.get(k)[1]).revealed);
+    this.recalled += answered.length;
+    if (quiet) return;
+    const name = ([gx, gy]) => townName(this.world.seed, gx, gy);
+    const list = (cells) => {
+      const names = cells.map(name);
+      return names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+    };
+    if (answered.length) {
+      this.flashToast(`☾ ${answered.length === 1 ? "An echo answers" : "Echoes answer"}: ${list(answered.map((k) => prev.get(k)))}`, "success", 3200);
+      return;
+    }
+    const woke = [...now.keys()].filter((k) => !prev.has(k)).map((k) => now.get(k));
+    if (woke.length) this.flashToast(`☾ ${woke.length === 1 ? "An echo stirs" : "Echoes stir"}: ${list(woke)} — tap ☾ to call`, "success", 3600);
   }
 
   fall() {

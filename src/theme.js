@@ -35,6 +35,8 @@ const NIGHT = {
   ink: "#ffffff", // strongest contrast with the board (selection, faint grid)
   highlight: "#58a6ff", // hovered cell
   select: "#a5d6ff", // selected town and its roads
+  echo: "#dfe8ff", // an echo that stirs: pale moonlight glow
+  echoInk: "#eef3ff", // its ☾ and ring
   lair: "#ff7b72",
   exploded: "#da3633",
   openBase: "#161b22",
@@ -77,6 +79,8 @@ const DESERT = {
   ink: "#2a1d10",
   highlight: "#2563a8",
   select: "#1f5f9e",
+  echo: "#ffffff", // an echo that stirs: pale moonlight glow
+  echoInk: "#474b8f", // its ☾ and ring
   lair: "#b42318",
   exploded: "#c0392b",
   openBase: "#f2e8d2",
@@ -119,6 +123,8 @@ const STORM = {
   ink: "#ffffff",
   highlight: "#8cc8ff",
   select: "#c4e2ff",
+  echo: "#e8efff", // an echo that stirs: pale moonlight glow
+  echoInk: "#f6f8ff", // its ☾ and ring
   lair: "#ff8a80",
   exploded: "#e5484d",
   openBase: "#434951",
