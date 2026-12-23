@@ -10,7 +10,10 @@ const PIECE = 500;
 const pieceKey = (id, n) => `infinite-sands-save:${id}:${n}`;
 /** The slot id of a world: its seed and settings (rules only matter in Kingdom). */
 export function worldKey(h) {
-  return [h.seed, h.mode, h.mode === "kingdom" ? h.rules : "-", h.density, h.ramp, h.goal || 0].join("|");
+  // An expedition world (kin=N, or a fee other than the default) is a world of its own; worlds
+  // without them keep the keys they always had.
+  const extra = (h.kin ? `|kin${h.kin}` : "") + (h.fee != null ? `|fee${h.fee}` : "");
+  return [h.seed, h.mode, h.mode === "kingdom" ? h.rules : "-", h.density, h.ramp, h.goal || 0].join("|") + extra;
 }
 
 /** A log without its events: seed, settings, version. */

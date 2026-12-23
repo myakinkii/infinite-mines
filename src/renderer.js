@@ -270,6 +270,8 @@ class BoardRenderer {
     if (kingdom) this.renderVertices(minGx, maxGx, minGy, maxGy, tilePx);
     if (world.relics.length) this.renderRelics(minGx, maxGx, minGy, maxGy, tilePx);
     if (this.echoes.length) this.renderEchoes(minGx, maxGx, minGy, maxGy, tilePx, now);
+    const exp = this.assistTarget && this.assistTarget();
+    if (exp && exp.target) this.renderFlag(exp.target, tilePx);
     if (world.pings.length) this.renderPings(tilePx, now);
     if (lairs.length) {
       this.moving(1);
@@ -480,6 +482,23 @@ class BoardRenderer {
       ctx.fillStyle = T.echoInk;
       ctx.fillText("☾", x, y + tilePx * 0.02);
     }
+    ctx.restore();
+  }
+
+  // An expedition's target: a flag on the cell the kin are digging towards.
+  renderFlag(t, tilePx) {
+    const { ctx, camX, camY, width, height } = this;
+    const x = (t.gx + 0.5 - camX) * tilePx + width / 2;
+    const y = (t.gy + 0.5 - camY) * tilePx + height / 2;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `700 ${Math.max(12, Math.floor(tilePx * 0.8))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.lineWidth = Math.max(2, tilePx * 0.12);
+    ctx.strokeStyle = T.halo;
+    ctx.strokeText("⚑", x, y);
+    ctx.fillStyle = T.accent;
+    ctx.fillText("⚑", x, y);
     ctx.restore();
   }
 

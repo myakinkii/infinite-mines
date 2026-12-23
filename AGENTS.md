@@ -123,3 +123,11 @@ cadence (say a daily goal 6 ×6 at 20–60 simulated guesses, a weekly goal 7 ×
 hundred). GitHub Pages is static, so a generator would either run in CI and commit a small JSON
 (date → link, cost), or run in the browser from the date (seed search is cheap there; the route
 simulation takes seconds).
+
+**Playtesting a candidate in the browser: expeditions (hidden params).** Add `kin=N` (1–16) to a
+Kingdom link and the 🧭 Solver becomes ⚑ Expedition: tap it, then a place, and N of your kin dig
+towards it, up to N proven-safe cells per step, nearest to the flag first, across provinces. They
+never guess: when nothing is safe they halt ("…no safe way on — your call"). `fee=N` (0–999)
+sets the memories each solver or expedition cell costs (default 3). Both are part of the world's
+save slot (`…|kin4|fee5`) and of the log's header; each dig is logged with its price, so replays
+are exact. Example: `?seed=5XD&mode=kingdom&rules=live&density=intermediate&ramp=normal&goal=7&kin=4&fee=5`.

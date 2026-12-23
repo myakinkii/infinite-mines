@@ -36,6 +36,7 @@ class GameApp {
       fallenNewBtn: document.getElementById("fallenNewBtn"),
       pauseBtn: document.getElementById("pauseBtn"),
       assistBtn: document.getElementById("assistBtn"),
+      assistBadge: document.getElementById("assistBadge"),
       pingBtn: document.getElementById("pingBtn"),
       lairModal: document.getElementById("lairModal"),
       lairTitle: document.getElementById("lairTitle"),
@@ -289,7 +290,7 @@ class GameApp {
     });
     this.renderer.assistTarget = () => this.assist;
     this.ui.assistBtn.addEventListener("click", () => {
-      if (this.assist || this.assistArmed) this.stopAssist(this.assist ? "🧭 Solver stopped" : null);
+      if (this.assist || this.assistArmed) this.stopAssist(this.assist ? (this.assist.target ? "⚑ The expedition turns back" : "🧭 Solver stopped") : null);
       else this.armAssist(true);
     });
     window.addEventListener("resize", () => this.layoutDock());
@@ -382,7 +383,8 @@ class GameApp {
           const h = s.header;
           const title = `${h.seed} · ${ageName(h.density, h.ramp)} · ${h.mode === "kingdom" ? "Kingdom" : "Classic"}`;
           const kind = { 6: "Shrines", 7: "Seals", 8: "Crowns" }[h.goal];
-          const memo = s.recalled ? ` · ☾ ${s.recalled} echo${s.recalled === 1 ? "" : "es"} returned` : h.recall === false ? " · clean run" : "";
+          const kinMemo = h.kin || h.fee != null ? ` · ⚑ ${h.kin ? `${h.kin} kin` : "solver"}${h.fee != null ? ` · fee ${h.fee}` : ""}` : "";
+          const memo = kinMemo + (s.recalled ? ` · ☾ ${s.recalled} echo${s.recalled === 1 ? "" : "es"} returned` : h.recall === false ? " · clean run" : "");
           const goal = (!h.goal
             ? "No goal (endless)"
             : `Goal: ${h.goal} ${kind}${s.won ? " — won ✦" : ` — ${s.held || 0} held${s.found > (s.held || 0) ? `, ${s.found} found` : ""}`}`) + memo;
@@ -471,7 +473,8 @@ class GameApp {
         rules: this.ui.rulesSelect.value,
         density: parseFloat(this.ui.densitySelect.value),
         ramp: this.ui.rampSelect.value,
-        goal: parseInt(this.ui.goalSelect.value, 10)
+        goal: parseInt(this.ui.goalSelect.value, 10),
+        ...(this.ui.modeSelect.value === "kingdom" ? this.extras : {})
       }));
     }
     const m = slot ? Math.floor(slot.playedMs / 60000) : 0;
@@ -599,6 +602,11 @@ class GameApp {
     pick(this.ui.rulesSelect, q.get("rules"), ["live", "chunks"]);
     pick(this.ui.goalSelect, q.get("goal"), ["6", "7", "8"]);
     pick(this.ui.recallSelect, q.get("recall"), ["on", "off"]);
+    // Hidden: kin=N sends expeditions of N explorers (⚑ replaces 🧭); fee=N memories per cell
+    // the solver or an expedition opens (default CONFIG.ASSIST_FEE).
+    const num = (v, lo, hi) => (/^\d{1,3}$/.test(v || "") && +v >= lo && +v <= hi ? +v : undefined);
+    const fee = num(q.get("fee"), 0, 999);
+    this.extras = { kin: num(q.get("kin"), 1, 16), fee: fee === CONFIG.ASSIST_FEE ? undefined : fee };
     pick(this.ui.rampSelect, q.get("ramp"), Object.keys(CONFIG.DENSITY_RAMPS));
     const dens = { intermediate: "0.15625", expert: "0.20625" }[q.get("density")];
     if (dens) this.ui.densitySelect.value = dens;
@@ -622,6 +630,8 @@ class GameApp {
     q.set("ramp", Object.keys(CONFIG.DENSITY_RAMPS).find((k) => CONFIG.DENSITY_RAMPS[k] === w.ramp) || "normal");
     if (w.goal) q.set("goal", String(w.goal));
     if (w.mode === "kingdom" && !this.recall) q.set("recall", "off");
+    if (w.mode === "kingdom" && this.kin) q.set("kin", String(this.kin));
+    if (w.mode === "kingdom" && this.fee !== CONFIG.ASSIST_FEE) q.set("fee", String(this.fee));
     if (w.firstClick) q.set("start", `${w.firstClick.gx}_${w.firstClick.gy}`);
     const next = `?${q.toString()}`;
     if (next !== location.search) history.replaceState(null, "", next);
@@ -779,6 +789,8 @@ class GameApp {
       ramp: this.ui.rampSelect.value,
       goal: w.goal,
       recall: w.mode === "kingdom" ? this.recall : undefined,
+      kin: w.mode === "kingdom" && this.kin ? this.kin : undefined,
+      fee: w.mode === "kingdom" && this.fee !== CONFIG.ASSIST_FEE ? this.fee : undefined,
       events: []
     };
   }
@@ -899,6 +911,7 @@ class GameApp {
     this.ui.goalSelect.value = String(log.goal);
     this.ui.densitySelect.value = String(log.density);
     this.ui.recallSelect.value = log.recall === false ? "off" : "on";
+    this.extras = { kin: log.kin, fee: log.fee };
     this.resetGame(log.density, parseInt(log.seed, 36) >>> 0);
   }
 
@@ -1322,6 +1335,19 @@ class GameApp {
   }
 
   syncAssistBtn() {
+    // kin=N: the 🧭 Solver becomes ⚑ Expedition (same button, same slot in the dock)
+    const exp = !!this.kin;
+    const kind = exp ? `exp|${this.kin}|${this.fee}` : "solver";
+    if (this.ui.assistBtn.dataset.kind !== kind) {
+      this.ui.assistBtn.dataset.kind = kind;
+      const label = exp ? `Expedition: send ${this.kin} of your kin to a place` : "Solver: sweep a province";
+      this.ui.assistBtn.title = label;
+      this.ui.assistBtn.setAttribute("aria-label", label);
+      this.ui.assistBtn.innerHTML = exp
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4"/><path d="M6 4h11l-2.5 4L17 12H6"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>';
+      this.ui.assistBadge.textContent = exp ? `⚑ Tap a place for the expedition (${this.kin} kin, −${this.fee} a cell)` : "🧭 Tap a province for the solver";
+    }
     const on = this.assistArmed || !!this.assist;
     this.ui.assistBtn.classList.toggle("active", on);
     this.ui.assistBtn.setAttribute("aria-pressed", String(on));
@@ -1333,13 +1359,27 @@ class GameApp {
       this.flashToast("Open a cell first — the solver needs numbers to read", "warn", 2000);
       return;
     }
-    if (this.world.mode === "kingdom" && this.world.balance < CONFIG.ASSIST_FEE) {
-      this.flashToast(`🧭 The solver costs ${CONFIG.ASSIST_FEE} memories per click — your towns gather them from the land you clear`, "warn", 2400);
+    const fee = this.assistFee();
+    const who = this.kin ? "⚑ An expedition" : "🧭 The solver";
+    if (this.world.balance < fee) {
+      this.flashToast(`${who} costs ${fee} memories per cell — your towns gather them from the land you clear`, "warn", 2400);
       return;
     }
     const size = CONFIG.CHUNK_SIZE;
     const cx = Math.floor(cell.gx / size);
     const cy = Math.floor(cell.gy / size);
+    if (this.kin) {
+      if (this.world.getCellState(cell.gx, cell.gy).revealed) {
+        this.flashToast("⚑ That place is already open — pick one still under the sand", "warn", 2000);
+        return;
+      }
+      this.assist = { cx, cy, queue: [], lastX: cell.gx, lastY: cell.gy, target: { gx: cell.gx, gy: cell.gy } };
+      this.act(["A", `⚑${cellAddress(cell.gx, cell.gy)}`]);
+      this.assistAccum = CONFIG.ASSIST_STEP_MS;
+      this.syncAssistBtn();
+      this.flashToast(`⚑ ${this.kin} of your kin set out for ${cellAddress(cell.gx, cell.gy)}`, "success", 1800);
+      return;
+    }
     this.assist = { cx, cy, queue: [], lastX: cell.gx, lastY: cell.gy };
     this.act(["A", provinceName(cx, cy)]);
     this.assistAccum = CONFIG.ASSIST_STEP_MS; // first step right away
@@ -1371,8 +1411,84 @@ class GameApp {
     };
   }
 
+  assistFee() {
+    return this.world.mode === "kingdom" ? this.fee : 0;
+  }
+
+  // Expedition step: up to `kin` proven-safe cells, the nearest to the flag first, found in the
+  // provinces with open land and their neighbours (nearest the flag first). Detours are fine: it
+  // halts only when nothing is safe anywhere explored (no guessing): the next move is yours.
+  expeditionStep() {
+    const a = this.assist;
+    const w = this.world;
+    const t = a.target;
+    const view = this.assistView();
+    if (w.getCellState(t.gx, t.gy).revealed || view.isKnownMine(t.gx, t.gy)) {
+      this.stopAssist(`⚑ The expedition reached ${cellAddress(t.gx, t.gy)}`, "success");
+      return;
+    }
+    const closed = ([x, y]) => !w.getCellState(x, y).revealed;
+    a.queue = a.queue.filter(closed);
+    const size = CONFIG.CHUNK_SIZE;
+    const far = (x, y) => Math.max(Math.abs(x - t.gx), Math.abs(y - t.gy)) * 1000 + Math.hypot(x - t.gx, y - t.gy);
+    if (a.queue.length < this.kin) {
+      // Provinces with open land, and their neighbours: a safe cell just across the border of
+      // an untouched province is found by solving that province with the numbers on our side.
+      const open = (ch) => ch.revealed.some((r, i) => r && !ch.mines[i]);
+      const unfinished = (cx, cy) => {
+        const ch = w.chunks.get(`${cx},${cy}`);
+        return !ch || (!ch.disabled && ch.safeLeft !== 0);
+      };
+      const keys = new Set();
+      for (const ch of w.chunks.values()) {
+        if (!open(ch)) continue;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (unfinished(ch.cx + dx, ch.cy + dy)) keys.add(`${ch.cx + dx},${ch.cy + dy}`);
+      }
+      const provinces = [...keys].map((k) => {
+        const [cx, cy] = k.split(",").map(Number);
+        return [far(cx * size + size / 2, cy * size + size / 2), cx, cy];
+      });
+      provinces.sort((p, q) => p[0] - q[0]);
+      const seen = new Set(a.queue.map(([x, y]) => x * 1048576 + y));
+      let found = 0;
+      for (const [, cx, cy] of provinces) {
+        for (const c of solveProvince(view, cx, cy, size).safe) {
+          const k = c[0] * 1048576 + c[1];
+          if (!seen.has(k)) {
+            seen.add(k);
+            a.queue.push(c);
+          }
+        }
+        if (a.queue.length > 0 && ++found >= 3) break; // the nearest few with a safe cell are enough
+      }
+      a.queue.sort((p, q) => far(p[0], p[1]) - far(q[0], q[1]));
+    }
+    if (a.queue.length === 0) {
+      this.stopAssist(`⚑ The expedition halts ${Math.max(Math.abs(a.lastX - t.gx), Math.abs(a.lastY - t.gy))} cells from ${cellAddress(t.gx, t.gy)}: no safe way on — your call`);
+      return;
+    }
+    const fee = this.assistFee();
+    for (let i = 0; i < this.kin && a.queue.length; i++) {
+      if (w.balance < fee) {
+        this.stopAssist(`⚑ The expedition: out of memories (${fee} per cell)`);
+        break;
+      }
+      const [x, y] = a.queue.shift();
+      if (!closed([x, y])) {
+        i--;
+        continue;
+      }
+      if (fee) this.renderer.addPopup(x, y, `−${fee}`, true);
+      a.lastX = x;
+      a.lastY = y;
+      this.act(["a", x, y, fee]);
+    }
+    this.syncHUD();
+  }
+
   // One paced step: open the proven-safe cell nearest to the last one (zeros flood as usual).
   assistStep() {
+    if (this.assist.target) return this.expeditionStep();
     const a = this.assist;
     const closed = ([x, y]) => !this.world.getCellState(x, y).revealed;
     a.queue = a.queue.filter(closed);
@@ -1394,7 +1510,7 @@ class GameApp {
       }
     });
     const [x, y] = a.queue[best];
-    const fee = this.world.mode === "kingdom" ? CONFIG.ASSIST_FEE : 0;
+    const fee = this.assistFee();
     if (this.world.balance < fee) {
       this.stopAssist(`🧭 ${name}: out of memories (${fee} per click)`);
       return;
@@ -1501,6 +1617,10 @@ class GameApp {
 
   // A new world: its grain's journal, and whether remembered towns return in it.
   startMemories() {
+    const x = this.extras || {};
+    this.kin = this.ui.modeSelect.value === "kingdom" ? x.kin || 0 : 0; // explorers per expedition step (0: the solver)
+    this.fee = x.fee != null ? x.fee : CONFIG.ASSIST_FEE; // memories per solver / expedition cell
+    if (this.ui && this.ui.assistBtn) this.syncAssistBtn();
     this.recall = this.ui.recallSelect.value !== "off";
     this.journal = new Journal(formatSeed(this.world.seed));
     this.recalled = 0;
