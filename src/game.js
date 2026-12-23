@@ -34,6 +34,7 @@ class GameApp {
       fallenStats: document.getElementById("fallenStats"),
       replayBtn: document.getElementById("replayBtn"),
       fallenNewBtn: document.getElementById("fallenNewBtn"),
+      startOverBtn: document.getElementById("startOverBtn"),
       pauseBtn: document.getElementById("pauseBtn"),
       assistBtn: document.getElementById("assistBtn"),
       assistBadge: document.getElementById("assistBadge"),
@@ -302,6 +303,7 @@ class GameApp {
     this.ui.victoryReplay.addEventListener("click", () => this.openNewWorld(true));
     this.ui.victoryNew.addEventListener("click", () => this.openNewWorld(false));
     this.ui.fallenNewBtn.addEventListener("click", () => this.openNewWorld(false));
+    this.ui.startOverBtn.addEventListener("click", () => this.startOver());
     for (const sel of [this.ui.densitySelect, this.ui.rampSelect]) sel.addEventListener("change", () => this.syncAgeLine());
     for (const el of [this.ui.modeSelect, this.ui.rulesSelect, this.ui.goalSelect, this.ui.densitySelect, this.ui.rampSelect])
       el.addEventListener("change", () => this.syncSaveNote());
@@ -521,6 +523,20 @@ class GameApp {
     }
     this.closeModal();
     this.resetGame(parseFloat(this.ui.densitySelect.value), seed);
+  }
+
+  // Start over: drop this world's save and begin it again with the same settings and the same
+  // first click, like loading its link fresh (F5 would restore the save instead).
+  startOver() {
+    const start = this.world.firstClick;
+    if (this.slot) Saves.remove(this.slot);
+    this.slot = null;
+    this.resetGame(this.world.density, this.world.seed);
+    if (start) {
+      this.urlStart = { gx: start.gx, gy: start.gy };
+      this.applyStart();
+    }
+    this.flashToast("↻ The same world, from the same first cell", "success", 1800);
   }
 
   // Copies a link that reproduces this world (seed, settings and first click).

@@ -601,39 +601,30 @@ class BoardRenderer {
     return cells;
   }
 
+  // Town ground: a soft glow around the seat, as wide as the town's own ground (townGround), in
+  // its owner's colour. No edge at all: anything square on the cell grid reads as a closed tile
+  // to a minesweeper eye.
   renderTownGrounds(minGx, maxGx, minGy, maxGy, tilePx) {
     const { ctx, camX, camY, width, height, realm } = this;
     const reach = CONFIG.TOWN_GROUND_MAX;
-    const lw = Math.max(1.25, tilePx * 0.06);
     ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineWidth = lw;
     for (const v of realm.settlements()) {
       if (v.gx < minGx - reach || v.gx > maxGx + reach || v.gy < minGy - reach || v.gy > maxGy + reach) continue;
-      const cells = this.townGround(v);
-      const own = new Set(cells);
-      const fill = new Path2D();
-      const edge = new Path2D();
-      for (const k of cells) {
-        const x = Math.round(k / 1048576);
-        const y = k - x * 1048576;
-        const sx = (x - camX) * tilePx + width / 2;
-        const sy = (y - camY) * tilePx + height / 2;
-        fill.rect(sx, sy, tilePx, tilePx);
-        // Outline only where the ground ends, so it reads as one piece of land, not as tiles.
-        if (!own.has(k - 1)) { edge.moveTo(sx, sy); edge.lineTo(sx + tilePx, sy); }
-        if (!own.has(k + 1)) { edge.moveTo(sx, sy + tilePx); edge.lineTo(sx + tilePx, sy + tilePx); }
-        if (!own.has(k - 1048576)) { edge.moveTo(sx, sy); edge.lineTo(sx, sy + tilePx); }
-        if (!own.has(k + 1048576)) { edge.moveTo(sx + tilePx, sy); edge.lineTo(sx + tilePx, sy + tilePx); }
-      }
       const color = T.owner[v.owner];
-      const neutral = v.owner === "neutral";
-      ctx.fillStyle = color;
-      ctx.globalAlpha = neutral ? 0.08 : 0.14;
-      ctx.fill(fill);
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = neutral ? 0.45 : 0.75;
-      ctx.stroke(edge);
+      const strong = v.owner === "neutral" ? 0.55 : 1;
+      const [cr, cg, cb] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+      const at = (a) => `rgba(${cr}, ${cg}, ${cb}, ${(a * strong).toFixed(3)})`;
+      const x = (v.gx + 0.5 - camX) * tilePx + width / 2;
+      const y = (v.gy + 0.5 - camY) * tilePx + height / 2;
+      const r = tilePx * (0.9 + 0.75 * Math.sqrt(this.townGround(v).length));
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, at(0.3));
+      g.addColorStop(0.6, at(0.13));
+      g.addColorStop(1, at(0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }

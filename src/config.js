@@ -30,8 +30,8 @@ const CONFIG = {
   // Garrison = 1 unit per BLANKS_PER_UNIT blank cells in the zone (min 1), granted as
   // the zone grows, to whoever owns the town.
   BLANKS_PER_UNIT: 2,
-  // A town is drawn on its own ground: one cell per TOWN_GROUND_BLANKS blanks of its zone
-  // (nearest the seat, at most TOWN_GROUND_MAX); the rest of its land is the outskirts.
+  // A town's own ground: one cell per TOWN_GROUND_BLANKS blanks of its zone (nearest the seat,
+  // at most TOWN_GROUND_MAX); its glow on the board is as wide as that ground.
   TOWN_GROUND_BLANKS: 3,
   TOWN_GROUND_MAX: 12,
   // Each harvested number >= REINFORCE_MIN_DIGIT gives 1 unit to the green town
