@@ -1327,13 +1327,19 @@ class GameApp {
     if (on && this.pingArmed) return;
     this.pingArmed = on;
     const fee = this.pingFee();
-    this.ui.pingBadge.textContent = `🔮 Tap a spot to dowse for the nearest relic${fee ? ` (−${fee})` : ""}`;
+    this.ui.pingBadge.textContent = `🔮 Tap open land to dowse for the nearest relic${fee ? ` (−${fee})` : ""}`;
     document.body.classList.toggle("ping-arming", on);
     this.ui.pingBtn.classList.toggle("active", on);
     this.ui.pingBtn.setAttribute("aria-pressed", String(on));
   }
 
   ping(cell) {
+    // Dowse only from land you have opened: relics are triangulated from what you hold, not
+    // from anywhere on the map. (Old logs' pings from closed cells still replay: act takes them.)
+    if (!this.world.getCellState(cell.gx, cell.gy).revealed) {
+      this.flashToast("🔮 Dowse from land you have opened — tap an open cell", "warn", 2200);
+      return; // still armed: tap again
+    }
     this.armPing(false);
     const fee = this.pingFee();
     if (fee > this.world.balance) return this.flashToast(`🔮 Not enough memories (${fee})`, "warn", 2000);
@@ -1431,73 +1437,117 @@ class GameApp {
     return this.world.mode === "kingdom" ? this.fee : 0;
   }
 
-  // Expedition step: up to `kin` proven-safe cells, the nearest to the flag first, found in the
-  // provinces with open land and their neighbours (nearest the flag first). Detours are fine: it
-  // halts only when nothing is safe anywhere explored (no guessing): the next move is yours.
+  // Expedition step. Each of the `kin` explorers opens one proven-safe cell, each in a different
+  // province where it can (the nearest ones to the flag first), so an expedition works on several
+  // fronts at once; with fewer provinces than explorers, they double up. Provinces asked: those
+  // with open land and their neighbours (a safe cell across the border of an untouched province
+  // is found with the numbers on our side). Detours are fine, and they never guess. Once the flag
+  // is reached, the kin turn home and clear the provinces where your towns stand. They never stop
+  // on their own: with nothing safe (or no memories) they wait, and go on once the board changes
+  // (your guess, a new town, an echo). Only the ⚑ button stops them.
   expeditionStep() {
     const a = this.assist;
     const w = this.world;
     const t = a.target;
+    const fee = this.assistFee();
+    // Waiting (nothing safe, or no memories): look again only once something changed.
+    const mark = `${w.clearedCount}|${w.hits}|${this.realm.settlements().length}`;
+    if (a.waiting && (a.waiting.why === "memories" ? w.balance < fee : a.waiting.mark === mark)) return;
     const view = this.assistView();
-    if (w.getCellState(t.gx, t.gy).revealed || view.isKnownMine(t.gx, t.gy)) {
-      this.stopAssist(`⚑ The expedition reached ${cellAddress(t.gx, t.gy)}`, "success");
-      return;
-    }
-    const closed = ([x, y]) => !w.getCellState(x, y).revealed;
-    a.queue = a.queue.filter(closed);
     const size = CONFIG.CHUNK_SIZE;
     const far = (x, y) => Math.max(Math.abs(x - t.gx), Math.abs(y - t.gy)) * 1000 + Math.hypot(x - t.gx, y - t.gy);
-    if (a.queue.length < this.kin) {
-      // Provinces with open land, and their neighbours: a safe cell just across the border of
-      // an untouched province is found by solving that province with the numbers on our side.
+    const wait = (why, message) => {
+      if (!a.waiting || a.waiting.why !== why) this.flashToast(message, why === "home" ? "success" : "warn", 2600);
+      a.waiting = { why, mark };
+      this.syncHUD();
+    };
+    if (!a.home && (w.getCellState(t.gx, t.gy).revealed || view.isKnownMine(t.gx, t.gy))) {
+      a.home = true;
+      this.flashToast(`⚑ The expedition reached ${cellAddress(t.gx, t.gy)} — your kin turn to clearing the provinces of your towns`, "success", 3000);
+    }
+    let keys;
+    if (a.home) {
+      keys = new Set();
+      for (const v of this.realm.settlements()) {
+        if (v.owner !== "player") continue;
+        const ch = w.chunks.get(`${Math.floor(v.gx / size)},${Math.floor(v.gy / size)}`);
+        if (ch && !ch.disabled && ch.safeLeft !== 0) keys.add(`${ch.cx},${ch.cy}`);
+      }
+    } else {
       const open = (ch) => ch.revealed.some((r, i) => r && !ch.mines[i]);
       const unfinished = (cx, cy) => {
         const ch = w.chunks.get(`${cx},${cy}`);
         return !ch || (!ch.disabled && ch.safeLeft !== 0);
       };
-      const keys = new Set();
+      keys = new Set();
       for (const ch of w.chunks.values()) {
         if (!open(ch)) continue;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (unfinished(ch.cx + dx, ch.cy + dy)) keys.add(`${ch.cx + dx},${ch.cy + dy}`);
       }
-      const provinces = [...keys].map((k) => {
-        const [cx, cy] = k.split(",").map(Number);
-        return [far(cx * size + size / 2, cy * size + size / 2), cx, cy];
-      });
-      provinces.sort((p, q) => p[0] - q[0]);
-      const seen = new Set(a.queue.map(([x, y]) => x * 1048576 + y));
-      let found = 0;
-      for (const [, cx, cy] of provinces) {
-        for (const c of solveProvince(view, cx, cy, size).safe) {
-          const k = c[0] * 1048576 + c[1];
-          if (!seen.has(k)) {
-            seen.add(k);
-            a.queue.push(c);
-          }
-        }
-        if (a.queue.length > 0 && ++found >= 3) break; // the nearest few with a safe cell are enough
-      }
-      a.queue.sort((p, q) => far(p[0], p[1]) - far(q[0], q[1]));
     }
-    if (a.queue.length === 0) {
-      this.stopAssist(`⚑ The expedition halts ${Math.max(Math.abs(a.lastX - t.gx), Math.abs(a.lastY - t.gy))} cells from ${cellAddress(t.gx, t.gy)}: no safe way on — your call`);
+    const provinces = [...keys].map((k) => {
+      const [cx, cy] = k.split(",").map(Number);
+      return [far(cx * size + size / 2, cy * size + size / 2), cx, cy];
+    });
+    provinces.sort((p, q) => p[0] - q[0]);
+    // The nearest `kin` provinces with a safe cell, each with its safe cells nearest the flag first.
+    const fronts = [];
+    // A proven-safe cell stays safe, so a province is re-solved only when its known safe cells
+    // are used up (or it is the lead front) and something around it changed since (it or a neighbour opened: safeLeft; a
+    // mine was hit). a.solved: "cx,cy" -> { stamp, safe }.
+    a.solved = a.solved || new Map();
+    const stampOf = (cx, cy) => {
+      let st = `${w.hits}`;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const ch = w.chunks.get(`${cx + dx},${cy + dy}`);
+          st += `|${ch ? ch.safeLeft : "-"}`;
+        }
+      }
+      return st;
+    };
+    for (const [, cx, cy] of provinces) {
+      const key = `${cx},${cy}`;
+      let hit = a.solved.get(key);
+      let safe = hit ? hit.safe.filter(([x, y]) => !w.getCellState(x, y).revealed) : [];
+      // The lead front (nearest the flag) is always kept fresh, so the best line is never missed.
+      const lead = fronts.length === 0;
+      const stamp = safe.length && !lead ? null : stampOf(cx, cy);
+      if ((!safe.length || lead) && (!hit || hit.stamp !== stamp)) {
+        a.solved.set(key, (hit = { stamp, safe: solveProvince(view, cx, cy, size).safe }));
+        safe = hit.safe.filter(([x, y]) => !w.getCellState(x, y).revealed);
+      }
+      if (!safe.length) continue;
+      fronts.push(safe.sort((p, q) => far(p[0], p[1]) - far(q[0], q[1])));
+      if (fronts.length >= this.kin) break;
+    }
+    if (!fronts.length) {
+      if (a.home) wait("home", "⚑ Your kin wait: nothing more is safe in the provinces of your towns, for now");
+      else wait("front", `⚑ Your kin wait ${Math.max(Math.abs(a.lastX - t.gx), Math.abs(a.lastY - t.gy))} cells from ${cellAddress(t.gx, t.gy)}: no safe way on — your guess opens one`);
       return;
     }
-    const fee = this.assistFee();
-    for (let i = 0; i < this.kin && a.queue.length; i++) {
-      if (w.balance < fee) {
-        this.stopAssist(`⚑ The expedition: out of memories (${fee} per cell)`);
-        break;
+    if (w.balance < fee) {
+      wait("memories", `⚑ Your kin wait for memories (${fee} per cell)`);
+      return;
+    }
+    if (a.waiting) {
+      this.flashToast("⚑ Your kin are back at work", "success", 1600);
+      a.waiting = null;
+    }
+    let sent = 0;
+    for (let round = 0; sent < this.kin && w.balance >= fee && fronts.some((f) => f.length); round++) {
+      for (const f of fronts) {
+        if (sent >= this.kin) break;
+        while (f.length && w.getCellState(f[0][0], f[0][1]).revealed) f.shift(); // opened by a flood
+        if (!f.length) continue;
+        if (w.balance < fee) break; // the rest wait for memories (next step)
+        const [x, y] = f.shift();
+        if (fee) this.renderer.addPopup(x, y, `−${fee}`, true);
+        a.lastX = x;
+        a.lastY = y;
+        this.act(["a", x, y, fee]);
+        sent++;
       }
-      const [x, y] = a.queue.shift();
-      if (!closed([x, y])) {
-        i--;
-        continue;
-      }
-      if (fee) this.renderer.addPopup(x, y, `−${fee}`, true);
-      a.lastX = x;
-      a.lastY = y;
-      this.act(["a", x, y, fee]);
     }
     this.syncHUD();
   }
@@ -1888,7 +1938,7 @@ class GameApp {
       this.lastLogLen = logLen;
       this.markStale();
     }
-    const idle = (this.paused || this.modal || this.fallen) && !this.replaying && !this.assist;
+    const idle = (this.paused || this.modal || this.fallen) && !this.replaying; // the kin rest too
     const motion = idle ? 0 : r.motion;
     if (this.replaying || this.stale.board || motion === 2 || (motion === 1 && now - (this.boardAt || 0) >= 50)) {
       this.stale.board = false;
