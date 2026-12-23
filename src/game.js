@@ -130,6 +130,11 @@ class GameApp {
     this.tickAccum = 0;
     this.elapsedMs = 0; // kingdom clock (excludes pauses)
     this.lastFrame = 0;
+    // What to redraw while idle (see loop): any input or resize marks everything stale.
+    this.stale = { board: true, minimap: true, mapView: true };
+    for (const type of ["pointerdown", "pointermove", "pointerup", "wheel", "keydown", "resize", "visibilitychange"]) {
+      window.addEventListener(type, () => this.markStale(), { capture: true, passive: true });
+    }
     this.paused = false;
     this.world.landOwner = (gx, gy) => {
       const c = this.realm.clusters.get(this.realm.idAt(gx, gy));
@@ -534,6 +539,7 @@ class GameApp {
   // Real pause (kingdom): the clock stops and the board takes no game actions;
   // panning and zooming still work.
   setPaused(paused) {
+    if (this.stale) this.markStale();
     this.paused = paused;
     const btn = this.ui.pauseBtn;
     btn.classList.toggle("active", paused);
@@ -572,6 +578,7 @@ class GameApp {
   }
 
   applyTheme(name, save = true) {
+    if (this.stale) this.markStale();
     setTheme(name);
     this.ui.themeBtn.textContent = `Theme: ${T.label}`;
     if (!save) return;
@@ -1112,6 +1119,7 @@ class GameApp {
   drawMinimap(now) {
     if (!this.minimapOn || now - this.minimapAt < 150) return;
     this.minimapAt = now;
+    this.stale.minimap = false;
     const r = this.renderer;
     const tilePx = CONFIG.BASE_TILE * r.zoom;
     this.minimap.centerX = r.camX;
@@ -1187,6 +1195,7 @@ class GameApp {
   }
 
   showMapView(on) {
+    if (this.stale) this.markStale();
     if (on && !this.paused) return;
     this.mapViewOn = on;
     document.body.classList.toggle("mapview-on", on);
@@ -1695,6 +1704,11 @@ class GameApp {
       this.ui.densityStat.textContent = text;
     }
   }
+  // Something on screen may have changed while idle: draw everything once more.
+  markStale() {
+    this.stale.board = this.stale.minimap = this.stale.mapView = true;
+  }
+
   loop(now) {
     // Kingdom clock: starts at the first click, stops on pause or fall.
     const dt = this.lastFrame ? Math.min(250, now - this.lastFrame) : 0;
@@ -1725,10 +1739,30 @@ class GameApp {
     this.persist(); // after every action (only the newest part of the save is rewritten)
     this.syncDensity();
     this.syncCell();
-    this.renderer.render(now);
-    this.drawMinimap(now);
-    if (this.mapViewOn && now - (this.mapViewAt || 0) > 250) {
+    // Draw only when something changed or moves. Changed: input or a resize (markStale), the
+    // view, the log (reveals, ticks, solver steps), a new popup or trail point. Moving (the
+    // renderer's motion in its last frame): fast things every frame, slow pulses at ~20 fps.
+    // While nothing runs (paused, a dialog, the fall), nothing moves: pulses freeze.
+    const r = this.renderer;
+    const view = `${r.camX},${r.camY},${r.zoom},${r.width},${r.height}`;
+    const logLen = this.log.events.length;
+    if (r.stale || view !== this.lastView || logLen !== this.lastLogLen) {
+      r.stale = false;
+      this.lastView = view;
+      this.lastLogLen = logLen;
+      this.markStale();
+    }
+    const idle = (this.paused || this.modal || this.fallen) && !this.replaying && !this.assist;
+    const motion = idle ? 0 : r.motion;
+    if (this.replaying || this.stale.board || motion === 2 || (motion === 1 && now - (this.boardAt || 0) >= 50)) {
+      this.stale.board = false;
+      this.boardAt = now;
+      r.render(now);
+    }
+    if (this.stale.minimap || this.replaying) this.drawMinimap(now);
+    if (this.mapViewOn && (this.stale.mapView || this.replaying) && now - (this.mapViewAt || 0) > 30) {
       this.mapViewAt = now;
+      this.stale.mapView = false;
       this.drawMapView();
     }
     requestAnimationFrame((t) => this.loop(t));

@@ -52,6 +52,8 @@ class BoardRenderer {
 
     this.hoverCell = null;
     this.trail = [];
+    this.motion = 0; // see moving()
+    this.stale = true; // something new to draw (a popup, a trail point): GameApp.loop draws it
     this.popups = []; // floating "+N" texts: { gx, gy, text, t }
     this.grounds = new Map(); // town id -> { key, cells: packed[] }: the town's own cells (townGround)
     this.echoes = []; // [gx, gy] seats of echoes that stir: tap to call (GameApp.refreshEchoes)
@@ -78,11 +80,13 @@ class BoardRenderer {
   // should not pull the eye away from sweeping.
   addPopup(gx, gy, text, quiet = false) {
     this.popups.push({ gx, gy, text, quiet, t: performance.now() });
+    this.stale = true;
   }
 
   renderPopups(now, tilePx) {
     const { ctx, popups, camX, camY, width, height } = this;
     while (popups.length > 0 && now - popups[0].t > CONFIG.POPUP_TTL) popups.shift();
+    if (popups.length) this.moving(2);
     if (popups.length === 0) return;
     ctx.save();
     const loud = `800 ${Math.max(12, Math.floor(tilePx * 0.5))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
@@ -106,10 +110,18 @@ class BoardRenderer {
 
   addTrailPoint(x, y) {
     this.trail.push({ x, y, t: performance.now() });
+    this.stale = true;
+  }
+
+  // What moved in the last frame (see GameApp.loop): 0 nothing, 1 a slow pulse (breaches, echoes),
+  // 2 something fast (popups, the swipe trail, dowsing cones, the solver's marching ants).
+  moving(level) {
+    if (level > this.motion) this.motion = level;
   }
 
   render(now) {
     const { ctx, width, height, camX, camY, zoom, world } = this;
+    this.motion = 0;
     ctx.clearRect(0, 0, width, height);
 
     const tilePx = CONFIG.BASE_TILE * zoom;
@@ -260,6 +272,7 @@ class BoardRenderer {
     if (this.echoes.length) this.renderEchoes(minGx, maxGx, minGy, maxGy, tilePx, now);
     if (world.pings.length) this.renderPings(tilePx, now);
     if (lairs.length) {
+      this.moving(1);
       // Active lairs: pulsing amber halo until their chunk is cleared.
       const pulse = 0.5 + 0.5 * Math.sin(now / 260);
       ctx.save();
@@ -317,6 +330,7 @@ class BoardRenderer {
 
     const assist = this.assistTarget && this.assistTarget();
     if (assist && !labelsOnly) {
+      this.moving(2);
       ctx.lineDashOffset = -performance.now() / 60; // marching ants while the solver works
       outline(assist.cx, assist.cy, 2, rgba("accent", 0.7), w + 0.5, [5, 5]);
       ctx.lineDashOffset = 0;
@@ -334,6 +348,7 @@ class BoardRenderer {
         if (!this.mustClear(cx, cy)) continue;
         const chunk = world.chunks.get(`${cx},${cy}`);
         const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 400);
+        this.moving(1);
         if (!labelsOnly) outline(cx, cy, 1, rgba("danger", 0.35 + 0.2 * pulse), w, []);
         if (labelsOnly && tilePx >= 10) {
           const label = `☠ ${provinceTitle(this.world.seed, cx, cy)} · ${chunk.safeLeft} left`;
@@ -392,6 +407,7 @@ class BoardRenderer {
       const age = now - p.born;
       const fade = age < CONFIG.PING_SHOW_MS ? 1 : 1 - (age - CONFIG.PING_SHOW_MS) / CONFIG.PING_FADE_MS;
       if (!(fade > 0)) continue;
+      this.moving(2);
       ctx.globalAlpha = fade;
       const x = (p.gx + 0.5 - camX) * tilePx + width / 2;
       const y = (p.gy + 0.5 - camY) * tilePx + height / 2;
@@ -441,6 +457,7 @@ class BoardRenderer {
     ctx.font = `700 ${Math.max(9, Math.floor(tilePx * 0.62))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     for (const [gx, gy] of this.echoes) {
       if (gx < minGx - 1 || gx > maxGx + 1 || gy < minGy - 1 || gy > maxGy + 1) continue;
+      this.moving(1);
       const x = (gx + 0.5 - camX) * tilePx + width / 2;
       const y = (gy + 0.5 - camY) * tilePx + height / 2;
       const r = tilePx * (1.05 + 0.25 * breath);
@@ -726,7 +743,7 @@ class BoardRenderer {
     while (trail.length > 0 && now - trail[0].t > CONFIG.TRAIL_TTL) {
       trail.shift();
     }
-
+    if (trail.length) this.moving(2);
     if (trail.length < 2) return;
 
     ctx.save();
