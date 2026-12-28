@@ -455,11 +455,16 @@ class Realm {
       }
     }
 
-    // 5. Lair waves (live rules): every active crater raids the nearest town again.
-    if (every(CONFIG.LAIR_WAVE_EVERY_SEC)) {
+    // 5. Lair waves (live rules): each breach on its own clock. Its first tick after the hit is
+    // its birth; it strikes LAIR_WAVE_EVERY_SEC later, and again every LAIR_WAVE_EVERY_SEC: a
+    // hit always leaves time to pay before the first strike.
+    {
+      const per = Math.max(1, Math.round((CONFIG.LAIR_WAVE_EVERY_SEC * 1000) / CONFIG.TICK_MS));
       for (const lair of this.world.activeLairs()) {
+        if (lair.born === undefined) lair.born = tickNo;
+        if (tickNo === lair.born || (tickNo - lair.born) % per !== 0) continue;
         lair.waves = (lair.waves || 0) + 1;
-        const size = lair.bonus + lair.waves * CONFIG.LAIR_GROWTH;
+        const size = this.world.wrath(); // every wave strikes with the sand's wrath (hits not calmed)
         const ev = this.raid(lair.gx, lair.gy, size);
         if (ev) events.push({ ...ev, lair: { gx: lair.gx, gy: lair.gy, bonus: size } });
       }

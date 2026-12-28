@@ -270,6 +270,7 @@ class BoardRenderer {
     if (kingdom) this.renderVertices(minGx, maxGx, minGy, maxGy, tilePx);
     if (world.relics.length) this.renderRelics(minGx, maxGx, minGy, maxGy, tilePx);
     if (this.echoes.length) this.renderEchoes(minGx, maxGx, minGy, maxGy, tilePx, now);
+    if (world.charges && world.charges.size) this.renderCharges(minGx, maxGx, minGy, maxGy, tilePx, now);
     const exp = this.assistTarget && this.assistTarget();
     if (exp && exp.target) this.renderFlag(exp.target, tilePx);
     if (world.pings.length) this.renderPings(tilePx, now);
@@ -481,6 +482,30 @@ class BoardRenderer {
       ctx.globalAlpha = 1;
       ctx.fillStyle = T.echoInk;
       ctx.fillText("☾", x, y + tilePx * 0.02);
+    }
+    ctx.restore();
+  }
+
+  // Calm held in the 6s, 7s and 8s of restored provinces: a slow accent ring behind the number,
+  // brighter for a bigger charge. Tap one to spend it (GameApp.spendCalm).
+  renderCharges(minGx, maxGx, minGy, maxGy, tilePx, now) {
+    const { ctx, camX, camY, width, height, world } = this;
+    const breath = 0.5 + 0.5 * Math.sin(now / 900);
+    ctx.save();
+    ctx.strokeStyle = T.accent;
+    for (const [k, value] of world.charges) {
+      const gx = Math.round(k / 1048576);
+      const gy = k - gx * 1048576;
+      if (gx < minGx || gx > maxGx || gy < minGy || gy > maxGy) continue;
+      this.moving(1);
+      const x = (gx + 0.5 - camX) * tilePx + width / 2;
+      const y = (gy + 0.5 - camY) * tilePx + height / 2;
+      const strength = value >= 64 ? 1 : value >= 8 ? 0.8 : 0.6;
+      ctx.globalAlpha = strength * (0.45 + 0.45 * breath);
+      ctx.lineWidth = Math.max(1.5, tilePx * (value >= 64 ? 0.12 : 0.08));
+      ctx.beginPath();
+      ctx.arc(x, y, tilePx * 0.44, 0, Math.PI * 2);
+      ctx.stroke();
     }
     ctx.restore();
   }

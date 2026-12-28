@@ -42,7 +42,7 @@ const CONFIG = {
   // (attack > collect > move), starting at the first click.
   TICK_MS: 3000,
   ASSIST_STEP_MS: 450, // the solver opens one cell (or one flood) per step: slow enough to watch
-  LAIR_BRIBE: 100, // kingdom: an offering (tap a breach) costs this, plus as much again per offering made in its province
+  LAIR_BRIBE: 1, // kingdom: after the kingdom's n-th hit, an offering (tap a breach) costs n × this
   ASSIST_FEE: 3,
   PING_FEE_STEP: 10, // kingdom: the n-th dowsing ping costs n × 10 resources (classic: free)
   PING_RADIUS: 192, // how far a ping searches for the nearest unopened relic (cells)
@@ -56,11 +56,9 @@ const CONFIG = {
   // is not cleared yet gain 1 unit. Waiting to "activate" a hit chunk feeds the enemy.
   FESTER_EVERY_SEC: 15,
   // Live rules: every crater is a lair that raids the nearest town again every
-  // LAIR_WAVE_EVERY_SEC seconds until its chunk is cleared. Wave k is
-  // (first raid + k * LAIR_GROWTH), so even a crater with no 2+ numbers around it
-  // (first raid 0) grows into a threat: there are no safe hits.
+  // LAIR_WAVE_EVERY_SEC seconds until its chunk is cleared or bought off. Every raid strikes
+  // with the kingdom's hits so far: rush into more mines and every open breach hits harder.
   LAIR_WAVE_EVERY_SEC: 15,
-  LAIR_GROWTH: 1,
   // The four chunks around the origin. All cleared tainted (amber) at once = the kingdom falls.
   HEARTLAND: [[-1, -1], [0, -1], [-1, 0], [0, 0]],
   // Colours live in src/theme.js.

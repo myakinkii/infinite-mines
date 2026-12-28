@@ -60,7 +60,7 @@ heartland, pitch-black night consumes the kingdom.
 The God King remembers every town he has seen in a kingdom, in any age and any save: that is
 the journal of its grain. Sand swallows sound, so an echo comes back only where something still
 stands, and only when called. With **Echoes: Recall** (the default; `recall=off` in the address
-for a clean run), clearing a province makes the echoes in the 8 provinces around it stir: a pale ☾
+for a clean run), the echoes of the heartland stir from the first click, and clearing a province makes the echoes in the 8 provinces around it stir: a pale ☾
 glows on each seat that is a town in this age too (so it is safe to open). Tap it to call the town
 back; the road to it still has to be swept. While paused, the province map marks every echo still
 to come back with ☾.

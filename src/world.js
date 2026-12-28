@@ -22,6 +22,8 @@ class ChunkWorld {
     this.pings = []; // dowsing pings: { gx, gy, sector } (16 compass sectors, 0 = east)
     this.clearedCount = 0;
     this.hits = 0; // mines stepped on; non-fatal, play continues
+    this.calm = 0;
+    this.charges = new Map();
     this.solvedChunks = 0; // chunks with every safe cell open; their mines are disabled
     this.disabledMines = 0;
     this.solvedLog = []; // { cx, cy, mines, clean } per newly solved chunk, drained by the app
@@ -52,6 +54,8 @@ class ChunkWorld {
     this.pings = []; // dowsing pings: { gx, gy, sector } (16 compass sectors, 0 = east)
     this.clearedCount = 0;
     this.hits = 0;
+    this.calm = 0; // hits the sand has let go of (charges spent): see wrath()
+    this.charges = new Map(); // packed cell -> calm it holds: the 6s, 7s, 8s of restored provinces
     this.solvedChunks = 0;
     this.disabledMines = 0;
     this.solvedLog = [];
@@ -84,15 +88,13 @@ class ChunkWorld {
 
   /** Pays off the active lair at (gx, gy): it raids no more. Returns the crater or null. */
   /**
-   * What the next offering in the province of (gx, gy) costs: LAIR_BRIBE, plus as much
-   * again for every offering already made there. One blunder costs 100; buying peace
-   * again and again in the same province gets dearer each time (100, 200, 300 ...).
+   * What an offering costs, anywhere in the kingdom: as much as a wave strikes with, n memories
+   * after the kingdom's n-th hit (× LAIR_BRIBE). Every hit raises it, paid for or not: early
+   * blunders are cheap, a careless late game is not. (gx, gy) is kept for the callers.
    */
+  // eslint-disable-next-line no-unused-vars
   offeringCost(gx, gy) {
-    const { cx, cy } = this.toChunkCoords(gx, gy);
-    const chunk = this.chunks.get(this.chunkKey(cx, cy));
-    const made = chunk ? chunk.craters.filter((c) => c.pacified).length : 0;
-    return CONFIG.LAIR_BRIBE * (made + 1);
+    return CONFIG.LAIR_BRIBE * Math.max(1, this.wrath());
   }
 
   pacifyLair(gx, gy) {
@@ -429,7 +431,39 @@ class ChunkWorld {
     for (let i = 0; i < chunk.mines.length; i++) if (chunk.mines[i] && !chunk.exploded[i]) live++;
     this.solvedChunks++;
     this.disabledMines += live;
-    this.solvedLog.push({ cx: chunk.cx, cy: chunk.cy, mines: live, clean: !chunk.tainted });
+    // A restored province charges its high numbers with calm: 1 for every 6 in it, 8 for every 7,
+    // 64 for every 8 (8^(n-6), about as much as each is rarer). Tapped, a charge calms the
+    // sand's wrath once (spendCharge): the player picks the moment.
+    const size = CONFIG.CHUNK_SIZE;
+    let charges = 0;
+    let total = 0;
+    for (let i = 0; i < chunk.mines.length; i++) {
+      if (chunk.mines[i]) continue;
+      const gx = chunk.cx * size + (i % size);
+      const gy = chunk.cy * size + Math.floor(i / size);
+      const n = this.countAdjacentMines(gx, gy);
+      if (n < 6) continue;
+      this.charges.set(gx * 1048576 + gy, 8 ** (n - 6));
+      charges++;
+      total += 8 ** (n - 6);
+    }
+    this.solvedLog.push({ cx: chunk.cx, cy: chunk.cy, mines: live, clean: !chunk.tainted, charges, total });
+  }
+
+  /** Spend the calm a charged cell holds (all of it: what the wrath does not need is lost). */
+  spendCharge(gx, gy) {
+    const k = gx * 1048576 + gy;
+    const value = this.charges.get(k);
+    if (!value || this.wrath() === 0) return null;
+    const calmed = Math.min(value, this.wrath());
+    this.charges.delete(k);
+    this.calm += calmed;
+    return { value, calmed };
+  }
+
+  /** The sand's wrath: hits not yet calmed. Every breach strikes with it; an offering costs it. */
+  wrath() {
+    return Math.max(0, this.hits - this.calm);
   }
 
   /**
@@ -497,18 +531,23 @@ class ChunkWorld {
       startChunk.exploded[start.idx] = 1;
       startChunk.hits++;
       startChunk.tainted = true; // decides amber vs green once the chunk is cleared
-      // Enemy bonus: 1 unit per surrounding number >= REINFORCE_MIN_DIGIT (mirror of harvesting).
+      this.hits++;
+      // Live rules: the n-th hit of the kingdom strikes with n (and so does every wave after it,
+      // see Realm.tick, and an offering costs n: offeringCost). Chunk rules: 1 enemy unit per
+      // surrounding number >= REINFORCE_MIN_DIGIT, paid out when the chunk is cleared.
       let bonus = 0;
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          if ((dx || dy) && !this.getCellState(gx + dx, gy + dy).mine &&
-              this.countAdjacentMines(gx + dx, gy + dy) >= CONFIG.REINFORCE_MIN_DIGIT) bonus++;
+      if (this.rules === "live") bonus = this.wrath();
+      else {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if ((dx || dy) && !this.getCellState(gx + dx, gy + dy).mine &&
+                this.countAdjacentMines(gx + dx, gy + dy) >= CONFIG.REINFORCE_MIN_DIGIT) bonus++;
+          }
         }
       }
       // bonus: size of the first raid; waves: lair waves sent so far (live rules).
       startChunk.craters.push({ gx, gy, bonus, waves: 0, applied: this.rules === "live" });
       this.hitLog.push({ gx, gy, bonus });
-      this.hits++;
       return;
     }
 

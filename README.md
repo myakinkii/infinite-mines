@@ -25,10 +25,12 @@ which is what makes [legends](docs/LEGENDS.md) possible.
   zones, and garrisons grow with blank land. Every tick each town collects the cleared mines on its
   land, harvesting their numbers into memories and reinforcements — the possessed ones too.
 - **The Sandborn.** Jinn of the sand. Hit a mine and you disturb them: they strike your nearest town
-  and keep coming from the breach in growing waves until its province is cleared. Towns they take
+  and strike from the breach 15 s after the hit (time to pay), then every 15 s until its province is cleared, each strike as strong
+  as the hits your kingdom has made so far, less the calm you have spent: restoring a province charges its
+  6s, 7s and 8s with 1, 8 and 64 calm, and tapping one spends it, when you choose. Towns they take
   are possessed (amber), and possessed towns march on your heartland. You give no orders: your
   towns exorcise what they can beat on their own. What you can do is tap a breach and make an
-  offering (100 memories, and 100 more for each offering already made in that province) so they
+  offering (as many memories as the strike: every hit raises both) so they
   withdraw for good.
 - **Relics.** Set a goal (6, 7 or 8) and collect that many cells showing that digit — Shrines,
   Seals or Crowns, each with a name. A relic counts once its province is cleared and it is yours

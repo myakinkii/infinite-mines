@@ -55,7 +55,6 @@ class GameApp {
       victoryStats: document.getElementById("victoryStats"),
       victoryReplay: document.getElementById("victoryReplay"),
       victoryNew: document.getElementById("victoryNew"),
-      toastText: document.getElementById("toastText"),
       seamsBtn: document.getElementById("seamsBtn"),
       mapBtn: document.getElementById("mapBtn"),
       themeBtn: document.getElementById("themeBtn"),
@@ -89,7 +88,7 @@ class GameApp {
       seedInput: document.getElementById("seedInput"),
       seedError: document.getElementById("seedError"),
       seedBox: document.getElementById("seedBox"),
-      toast: document.getElementById("toast"),
+      toasts: document.getElementById("toasts"),
       hitsStat: document.getElementById("hitsStat"),
       clearedStat: document.getElementById("clearedStat"),
       chunksStat: document.getElementById("chunksStat"),
@@ -109,7 +108,6 @@ class GameApp {
     };
     this.lastDensityText = "";
     this.lastHits = 0;
-    this.toastTimer = null;
     // URL: ?seed=3834&mode=kingdom&rules=live&density=intermediate&ramp=normal&start=0_0
     const url = this.readUrl();
     this.world = new ChunkWorld(
@@ -690,8 +688,7 @@ class GameApp {
     this.renderer.trail.length = 0;
     this.renderer.popups.length = 0;
     this.lastHits = 0;
-    clearTimeout(this.toastTimer);
-    this.ui.toast.classList.remove("show");
+    this.clearToasts();
     this.armyHistory = [];
     this.stopAssist(null);
     if (this.pingArmed) this.armPing(false);
@@ -742,6 +739,11 @@ class GameApp {
     }).join("");
     this.ui.hitsStat.textContent = this.world.hits;
     this.ui.hitsStat.classList.toggle("danger", this.world.hits > 0);
+    if (this.world.mode === "kingdom" && this.world.rules === "live") {
+      let held = 0;
+      for (const v of this.world.charges.values()) held += v;
+      this.ui.hitsStat.parentElement.title = `Mines hit: ${this.world.hits}. The sand's wrath: ${this.world.wrath()} (every breach strikes with it, an offering costs it). Calm spent: ${this.world.calm}; calm held: ${held} in ${this.world.charges.size} glowing 6s, 7s and 8s of restored provinces (tap one to spend it)`;
+    }
     this.ui.solvedStat.textContent = this.world.solvedChunks;
     this.ui.journalStat.textContent = this.journal.size;
     this.ui.journalStat.parentElement.title = `Echoes: ${this.journal.size} towns of ${formatSeed(this.world.seed)} reached in any age or save${this.recall ? "" : " (forgotten in this run: a clean run)"}`;
@@ -751,18 +753,38 @@ class GameApp {
     this.ui.resourcesBox.title =
       `Memories: ${this.world.claimedTotal} gathered${parts.length ? " (" + parts.join(", ") + ")" : ""}` +
       `, ${this.world.spent} spent on the solver, pings and offerings`;
-    if (this.world.hits > this.lastHits) this.flashToast("💥 Mine hit — keep going!", "danger");
+    // (Live Kingdom: processHits says what the breach costs instead.)
+    if (this.world.hits > this.lastHits && !(this.world.mode === "kingdom" && this.world.rules === "live")) this.flashToast("💥 Mine hit — keep going!", "danger");
     this.lastHits = this.world.hits;
   }
+  // Toasts stack (newest at the bottom, at most 4): none replaces another, each leaves
+  // on its own time. The same text again just stays up longer.
   flashToast(text, kind, ms = 1400) {
     if (this.replaying) return;
-    const { toast, toastText } = this.ui;
-    toastText.textContent = text;
-    toast.classList.remove("show", "danger", "success", "warn");
-    void toast.offsetWidth; // restart the CSS animation on rapid consecutive toasts
-    toast.classList.add("show", kind);
-    clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => toast.classList.remove("show"), ms);
+    const box = this.ui.toasts;
+    let el = [...box.children].find((c) => c.textContent === text && !c.classList.contains("gone"));
+    if (el) {
+      clearTimeout(el.timer);
+      box.appendChild(el);
+    } else {
+      el = document.createElement("div");
+      el.className = `toast show ${kind || ""}`;
+      el.textContent = text;
+      box.appendChild(el);
+      const live = [...box.children].filter((c) => !c.classList.contains("gone"));
+      for (const old of live.slice(0, Math.max(0, live.length - 4))) {
+        clearTimeout(old.timer);
+        old.remove();
+      }
+    }
+    el.timer = setTimeout(() => el.remove(), ms);
+  }
+
+  clearToasts() {
+    for (const el of [...this.ui.toasts.children]) {
+      clearTimeout(el.timer);
+      el.remove();
+    }
   }
   // One kingdom tick: towns act on their own; show what happened.
   // Applies what the reveals since the last update caused: pockets, towns, raids, solved chunks.
@@ -792,6 +814,7 @@ class GameApp {
   // ["A", "S1E1"] solver asked to sweep a province · ["a", x, y, fee] solver click ·
   // ["p", x, y, fee] dowsing ping · ["b", x, y, fee] lair bribed ·
   // ["k", town] attack · ["m", from, to] move ·
+  // ["w", x, y] a charged 6, 7 or 8 calms the wrath ·
   // ["R", x, y] an echo returned by itself (old logs) ·
   // ["u"] reveal processing (towns, raids) · ["t"] kingdom tick (3 s).
   newLog() {
@@ -850,6 +873,10 @@ class GameApp {
       case "m":
         out = null;
         break;
+      case "w": // a charged 6, 7 or 8 calms the wrath (spendCalm)
+        out = w.spendCharge(ev[1], ev[2]);
+        if (!out) return null;
+        break;
       case "R": // old logs: an echo returned by itself (now it is called by a tap, see refreshEchoes)
         if (w.getCellState(ev[1], ev[2]).revealed) return null;
         w.revealCell(ev[1], ev[2]);
@@ -858,7 +885,8 @@ class GameApp {
       case "A": // the player asked the solver to sweep this province: a marker, changes nothing
         break;
       case "b": // offering: pay to pacify the active lair at (x, y), at its current price
-        if ((ev[3] || 0) < w.offeringCost(ev[1], ev[2]) || w.balance < ev[3]) return null;
+        // (a replay takes the price it was paid then: the rules for it may have changed since)
+        if ((!this.replaying && !this.rerunning && (ev[3] || 0) < w.offeringCost(ev[1], ev[2])) || w.balance < ev[3]) return null;
         out = w.pacifyLair(ev[1], ev[2]);
         if (out) w.spent += ev[3] || 0;
         break;
@@ -1045,23 +1073,19 @@ class GameApp {
     return !!ev.captured;
   }
 
-  // Live rules: each mine hit raids the nearest town.
+  // Live rules: a mine hit opens a breach, but the first strike waits for the next wave (every
+  // LAIR_WAVE_EVERY_SEC): "you messed up — pay, or this is what happens". Then every wave strikes
+  // with the kingdom's hits so far, until the breach is paid for or its province cleared.
   processHits() {
     const hits = this.world.drainHits();
     if (hits.length === 0 || this.world.mode !== "kingdom" || this.world.rules !== "live") return;
-    let lost = 0;
-    const lostIn = new Set();
-    for (const h of hits) {
-      this.renderer.addPopup(h.gx, h.gy, `${h.bonus}☠`);
-      const ev = this.realm.raid(h.gx, h.gy, h.bonus);
-      if (this.showRaid(ev)) {
-        lost++;
-        const t = this.realm.get(ev.town);
-        lostIn.add(townName(this.world.seed, t.gx, t.gy));
-      }
+    const n = this.world.wrath();
+    for (const h of hits) this.renderer.addPopup(h.gx, h.gy, `${n}☠`);
+    if (!this.replaying && !this.rerunning) {
+      const last = hits[hits.length - 1];
+      const due = Math.ceil(this.lairDue({}));
+      this.flashToast(`☠ A breach at ${cellAddress(last.gx, last.gy)}: offer ${this.world.offeringCost(last.gx, last.gy)}, or it strikes with ${n} in ${due}s — tap it`, "danger", 3200);
     }
-    if (lost) this.flashToast(`☠ The Sandborn burst out and possess ${this.townList([...lostIn])}!`, "danger", 2400);
-    this.checkFall();
     this.syncHUD();
   }
 
@@ -1290,19 +1314,19 @@ class GameApp {
   openLair(gx, gy) {
     const w = this.world;
     const size = CONFIG.CHUNK_SIZE;
-    const crater = w.activeLairs().find((c) => c.gx === gx && c.gy === gy);
-    const next = crater.bonus + ((crater.waves || 0) + 1) * CONFIG.LAIR_GROWTH;
+    const next = w.wrath();
     const cost = w.offeringCost(gx, gy);
     const where = this.place(Math.floor(gx / size), Math.floor(gy / size));
     this.ui.lairTitle.textContent = `☠ Breach at ${cellAddress(gx, gy)}`;
     this.ui.lairText.textContent =
-      `A wave every ${CONFIG.LAIR_WAVE_EVERY_SEC} s, next ${next} strong, until ${where} is cleared — or an offering, and they leave for good.`;
+      `It strikes with ${next} in ${Math.ceil(this.lairDue(w.activeLairs().find((c) => c.gx === gx && c.gy === gy) || {}))} s, and every ${CONFIG.LAIR_WAVE_EVERY_SEC} s after, until ${where} is cleared — or an offering, and they leave for good.`;
     const can = w.balance >= cost;
     this.ui.lairPay.textContent = `Offer ${cost}`;
     this.ui.lairPay.disabled = !can;
     this.ui.lairNote.textContent =
       `${can ? `You have ${w.balance}.` : `You have ${w.balance} — not enough yet.`} ` +
-      `The next offering in ${where} will cost ${cost + CONFIG.LAIR_BRIBE}.`;
+      `Every hit you make raises both, the waves and the price.` +
+      (w.charges.size ? ` You hold ${[...w.charges.values()].reduce((a, b) => a + b, 0)} calm in glowing 6s, 7s and 8s: tap one to lower both.` : "");
     this.lairTarget = { gx, gy, cost };
     this.openModal(this.ui.lairModal);
   }
@@ -1594,6 +1618,7 @@ class GameApp {
     const gx = Math.floor(wx);
     const gy = Math.floor(wy);
     if (this.world.isActiveLair(gx, gy)) return this.openLair(gx, gy);
+    if (this.world.charges.has(gx * 1048576 + gy)) return this.spendCalm(gx, gy);
     const v = this.settlementNear(wx, wy);
     const r = this.renderer;
     if (!v) {
@@ -1609,6 +1634,24 @@ class GameApp {
     // Any town: select it to see its roads and garrison. Nobody gives orders: towns act on
     // their own, and you watch (and remember: opening land, offerings, clearing provinces).
     r.selected = r.selected === v.id ? null : v.id;
+  }
+
+  // Tap a charged 6, 7 or 8 (restored province): it calms the sand's wrath once, now.
+  spendCalm(gx, gy) {
+    const w = this.world;
+    const value = w.charges.get(gx * 1048576 + gy);
+    const digit = Math.round(Math.log(value) / Math.log(8)) + 6;
+    if (w.wrath() === 0) {
+      this.flashToast(`🕊 The sand is calm — keep this ${digit} (${value}) for when it rages`, "success", 2200);
+      return;
+    }
+    const before = w.wrath();
+    const out = this.act(["w", gx, gy]);
+    if (!out) return;
+    this.renderer.addPopup(gx, gy, `−${out.calmed}`);
+    const lost = out.value - out.calmed;
+    this.flashToast(`🕊 The ${digit} calms the sand by ${out.calmed}: wrath ${before} → ${w.wrath()}${lost ? ` (${lost} more was not needed)` : ""}`, "success", 2600);
+    this.syncHUD();
   }
 
   settlementNear(wx, wy) {
@@ -1662,8 +1705,10 @@ class GameApp {
     const what = solved.length === 1 ? `${names[0]} cleared` : `${names.slice(0, 3).join(", ")}${solved.length > 3 ? "…" : ""} cleared`;
     if (live) {
       const lairs = solved.reduce((n, c) => n + this.world.chunks.get(`${c.cx},${c.cy}`).craters.length, 0);
-      const tail = lairs ? ` · ${lairs === 1 ? "a breach" : lairs + " breaches"} closed` : "";
-      this.flashToast(`🛡️ ${what} — ${plural(mines, "mine")} disabled${tail}`, "success", 2400);
+      const charges = kingdom ? solved.reduce((n, c) => n + (c.charges || 0), 0) : 0;
+      const total = kingdom ? solved.reduce((n, c) => n + (c.total || 0), 0) : 0;
+      const tail = (lairs ? ` · ${lairs === 1 ? "a breach" : lairs + " breaches"} closed` : "") + (charges ? ` · 🕊 ${total} calm in ${plural(charges, "high number")}, tap to spend` : "");
+      this.flashToast(`🛡️ ${what} — ${plural(mines, "mine")} disabled${tail}`, "success", charges ? 3400 : 2400);
     } else if (!kingdom) {
       const tail = clean.length === solved.length ? "clean" : clean.length === 0 ? "after a hit" : `${clean.length} clean`;
       this.flashToast(`🛡️ ${what} ${tail} — ${plural(mines, "mine")} disabled`, clean.length ? "success" : "warn", 2400);
@@ -1730,7 +1775,8 @@ class GameApp {
       for (const [gx, gy] of this.rememberedTowns()) {
         const cx = Math.floor(gx / CONFIG.CHUNK_SIZE);
         const cy = Math.floor(gy / CONFIG.CHUNK_SIZE);
-        let near = false;
+        // The heartland is remembered first: its echoes stir from the first click.
+        let near = this.world.firstMoveDone && CONFIG.HEARTLAND.some(([hx, hy]) => hx === cx && hy === cy);
         for (let dy = -1; dy <= 1 && !near; dy++) {
           for (let dx = -1; dx <= 1 && !near; dx++) {
             const ch = (dx || dy) && this.world.chunks.get(this.world.chunkKey(cx + dx, cy + dy));
@@ -1839,13 +1885,21 @@ class GameApp {
       this.ui.lairsStat.textContent = "0";
       return;
     }
-    const next = lairs.reduce((n, l) => n + l.bonus + ((l.waves || 0) + 1) * CONFIG.LAIR_GROWTH, 0);
-    const period = CONFIG.LAIR_WAVE_EVERY_SEC;
-    const tickSec = CONFIG.TICK_MS / 1000;
-    const t = this.tickNo * tickSec + this.tickAccum / 1000;
-    const due = (Math.floor((this.tickNo * tickSec) / period) + 1) * period;
-    const text = `${lairs.length} · ${next} in ${Math.max(0, Math.ceil(due - t))}s`;
+    const next = lairs.length * this.world.wrath(); // each breach strikes with the sand's wrath
+    const due = Math.min(...lairs.map((l) => this.lairDue(l)));
+    const text = `${lairs.length} · ${next} in ${Math.ceil(due)}s`;
     if (this.ui.lairsStat.textContent !== text) this.ui.lairsStat.textContent = text;
+  }
+
+  // Seconds until a breach's next strike: each breach is born on its first tick after the hit and
+  // strikes every LAIR_WAVE_EVERY_SEC after that (see Realm.tick). Not born yet: the next tick.
+  lairDue(lair) {
+    const per = Math.max(1, Math.round((CONFIG.LAIR_WAVE_EVERY_SEC * 1000) / CONFIG.TICK_MS));
+    const born = lair.born !== undefined ? lair.born : this.tickNo + 1;
+    let next = born + per;
+    while (next <= this.tickNo) next += per;
+    const t = this.tickNo + this.tickAccum / CONFIG.TICK_MS;
+    return Math.max(0, (next - t) * (CONFIG.TICK_MS / 1000));
   }
 
   // Address of the cell under the cursor (or last tapped).
