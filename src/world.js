@@ -431,23 +431,31 @@ class ChunkWorld {
     for (let i = 0; i < chunk.mines.length; i++) if (chunk.mines[i] && !chunk.exploded[i]) live++;
     this.solvedChunks++;
     this.disabledMines += live;
-    // A restored province charges its high numbers with calm: 1 for every 6 in it, 8 for every 7,
-    // 64 for every 8 (8^(n-6), about as much as each is rarer). Tapped, a charge calms the
-    // sand's wrath once (spendCharge): the player picks the moment.
+    // A restored province charges its high numbers with calm: 8 for every 7, 64 for every 8
+    // (8^(n-6), about as much as each is rarer). Tapped, a charge calms the sand's wrath once
+    // (spendCharge): the player picks the moment. Its 6s (1 each) calm it at once instead, too
+    // small to be worth a tap, unless 6s are this world's relics (goal 6): then they charge too.
     const size = CONFIG.CHUNK_SIZE;
     let charges = 0;
     let total = 0;
+    let sixes = 0;
     for (let i = 0; i < chunk.mines.length; i++) {
       if (chunk.mines[i]) continue;
       const gx = chunk.cx * size + (i % size);
       const gy = chunk.cy * size + Math.floor(i / size);
       const n = this.countAdjacentMines(gx, gy);
       if (n < 6) continue;
+      if (n === 6 && this.goal !== 6) {
+        sixes++;
+        continue;
+      }
       this.charges.set(gx * 1048576 + gy, 8 ** (n - 6));
       charges++;
       total += 8 ** (n - 6);
     }
-    this.solvedLog.push({ cx: chunk.cx, cy: chunk.cy, mines: live, clean: !chunk.tainted, charges, total });
+    const calm = Math.min(sixes, this.wrath());
+    this.calm += calm;
+    this.solvedLog.push({ cx: chunk.cx, cy: chunk.cy, mines: live, clean: !chunk.tainted, charges, total, calm });
   }
 
   /** Spend the calm a charged cell holds (all of it: what the wrath does not need is lost). */

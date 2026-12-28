@@ -232,7 +232,7 @@ class BoardRenderer {
     if (this.showSeams) this.renderProvinceLabels(minGx, maxGx, minGy, maxGy, tilePx);
     if (kingdom) this.renderTownGrounds(minGx, maxGx, minGy, maxGy, tilePx);
     if (kingdom && this.showRoads) this.renderRoads(minGx, maxGx, minGy, maxGy, tilePx);
-    if (kingdom || (this.assistTarget && this.assistTarget())) this.renderChunkBorders(minGx, maxGx, minGy, maxGy, tilePx);
+    if (kingdom || (this.assistTarget && this.assistTarget()) || (this.marked && this.marked().size)) this.renderChunkBorders(minGx, maxGx, minGy, maxGy, tilePx);
 
     for (let i = 0; i < glyphs.length; i += 3) {
       const kind = glyphs[i];
@@ -332,10 +332,12 @@ class BoardRenderer {
     }
 
     const assist = this.assistTarget && this.assistTarget();
-    if (assist && !labelsOnly) {
+    const marks = this.marked ? [...this.marked().values()] : [];
+    if (assist) marks.push(assist);
+    if (marks.length && !labelsOnly) {
       this.moving(2);
-      ctx.lineDashOffset = -performance.now() / 60; // marching ants while the solver works
-      outline(assist.cx, assist.cy, 2, rgba("accent", 0.7), w + 0.5, [5, 5]);
+      ctx.lineDashOffset = -performance.now() / 60; // marching ants while solvers work
+      for (const m of marks) outline(m.cx, m.cy, 2, rgba("accent", m.waiting ? 0.4 : 0.7), w + 0.5, [5, 5]);
       ctx.lineDashOffset = 0;
     }
 

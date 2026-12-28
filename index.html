@@ -42,7 +42,7 @@
         <span class="stat-value" id="clearedStat">0</span>
       </div>
       <div class="stat" title="Mines hit: each one disturbs the Sandborn">
-        <span class="stat-label"><i class="ico" aria-hidden="true">✕</i><span class="lbl">Hits</span></span>
+        <span class="stat-label"><i class="ico" aria-hidden="true">✕</i><span class="lbl" id="hitsLabel">Hits</span></span>
         <span class="stat-value" id="hitsStat">0</span>
       </div>
       <div class="stat kingdom-only" title="Kingdom clock (starts at your first click; towns act every 3 seconds)">
@@ -80,6 +80,14 @@
       <div class="stat" title="Provinces restored: every safe cell open (their mines are disabled)">
         <span class="stat-label"><i class="ico" aria-hidden="true">✓</i><span class="lbl">Restored</span></span>
         <span class="stat-value" id="solvedStat">0</span>
+      </div>
+      <div class="stat wrath-only" title="Mines hit">
+        <span class="stat-label"><i class="ico" aria-hidden="true">✕</i><span class="lbl">Hits</span></span>
+        <span class="stat-value" id="hitsLedger">0</span>
+      </div>
+      <div class="stat wrath-only">
+        <span class="stat-label"><i class="ico" aria-hidden="true">🕊</i><span class="lbl">Calm</span></span>
+        <span class="stat-value" id="calmStat">0</span>
       </div>
       <div class="stat">
         <span class="stat-label"><i class="ico" aria-hidden="true">⌕</i><span class="lbl">Zoom</span></span>
@@ -299,10 +307,10 @@
           <dt>Scroll</dt><dd>Zoom</dd>
           <dt>Goal (optional)</dt><dd>Open cells showing exactly the goal digit: they become relics (gold rings). Win by holding enough of them: a relic counts once its whole province is cleared — and, in Kingdom, only inside your towns' zones — or, for a relic walled into a pocket too small for a town, while no possessed town stands in its province (solid ring). You can keep playing after victory</dd>
           <dt>Addresses</dt><dd>Provinces (16×16 chunks) are named by compass from the origin: S1E1 holds the origin, N1E1 is just north of it, S2W1 two south and one west. Inside a province, columns A–H then AA–HH, rows 1–16 from the top-left: the origin is S1E1 A1. Seams (⚙) shows the province names</dd>
-          <dt class="kingdom-only">🧭 Solver</dt><dd class="kingdom-only">Tap it, then a province: it slowly opens every cell there that is provably safe, reading numbers across the border but never clicking outside or guessing. When it stops, the next move is yours. Tap 🧭 again to stop it. Each solver click costs 3 memories</dd>
+          <dt class="kingdom-only">🧭 Solvers</dt><dd class="kingdom-only">Tap it, then a province to mark it: a solver slowly opens every cell there that is provably safe, reading numbers across the border but never clicking outside or guessing. When nothing there is safe it waits for your guess, and goes on as soon as the guess opens something; a province swept clean is unmarked. 🧭, then a marked province: unmark it; 🧭 twice: all stop. You start with one solver and gain one each time your towns double from 16 (16, 32, 64, 128 …); the button shows how many are at work. Each solver click costs 3 memories</dd>
           <dt class="kingdom-only">🔮 Dowse</dt><dd class="kingdom-only">With a goal set: tap it, then a spot on land you have opened. A gold cone shows the compass direction (one of 16) of the nearest unopened relic from there — no distance, so ping from a few places and see where the cones cross. Pings cost 10, 20, 30… memories</dd>
           <dt>🗺 Map</dt><dd>The province map in the corner (key M, or View settings): each tile is a province — filled as it is cleared (green when done), framed green/amber by whoever has more units there, with a green/amber bar splitting the province's forces (numbers on big tiles), red ☠ for breaches, ★ relics. Click or drag it to move the view, scroll to zoom it, hover for details. While paused, 🗺 Map opens it full-screen (drag, pinch or scroll; tap a province to go there)</dd>
-          <dt class="kingdom-only">☠ The Sandborn</dt><dd class="kingdom-only">Jinn of the sand. Hit a mine and you disturb them: they break through there, and 15 s later they strike your nearest town, then every 15 s again until its province is cleared. That first wait is your chance to pay. A town they take is possessed (amber). Every strike is as strong as the sand's wrath, the hits your kingdom has made so far, and an offering costs as many memories: tap a breach and pay it, and they withdraw for good. Each hit raises the wrath, paid for or not: early blunders are cheap, a careless rush is not. Restoring a province charges its high numbers with calm: 1 in every 6, 8 in every 7, 64 in every 8. They glow; tap one when you choose, and it lowers the wrath once (what the wrath does not need is lost)</dd>
+          <dt class="kingdom-only">☠ The Sandborn</dt><dd class="kingdom-only">Jinn of the sand. Hit a mine and you disturb them: they break through there, and 15 s later they strike your nearest town, then every 15 s again until its province is cleared. That first wait is your chance to pay. A town they take is possessed (amber). Every strike is as strong as the sand's wrath, the hits your kingdom has made so far, and an offering costs as many memories: tap a breach and pay it, and they withdraw for good. Each hit raises the wrath, paid for or not: early blunders are cheap, a careless rush is not. Restoring a province calms it at once by 1 for every 6 in it, and charges its 7s and 8s with calm: 8 in every 7, 64 in every 8. They glow; tap one when you choose, and it lowers the wrath once (what the wrath does not need is lost). With 6s as the goal, the 6s are relics and charge too (1 each)</dd>
           <dt>No flags</dt><dd>Mines are never marked: you keep them in your head</dd>
           <dt>💾 Saves</dt><dd>Every world is saved on this device after each move, and opening it again continues it (it replays from the first click). New world → Saves lists them; starting a saved world again replaces its save</dd>
           <dt>❚❚ Pause</dt><dd>Freezes the board (and in Kingdom the towns and the Sandborn); you can still pan and zoom</dd>

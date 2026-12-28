@@ -26,8 +26,8 @@ which is what makes [legends](docs/LEGENDS.md) possible.
   land, harvesting their numbers into memories and reinforcements — the possessed ones too.
 - **The Sandborn.** Jinn of the sand. Hit a mine and you disturb them: they strike your nearest town
   and strike from the breach 15 s after the hit (time to pay), then every 15 s until its province is cleared, each strike as strong
-  as the hits your kingdom has made so far, less the calm you have spent: restoring a province charges its
-  6s, 7s and 8s with 1, 8 and 64 calm, and tapping one spends it, when you choose. Towns they take
+  as the hits your kingdom has made so far, less the calm you have spent: restoring a province calms it by
+  1 per 6 at once, and charges its 7s and 8s with 8 and 64 calm, which tapping spends when you choose. Towns they take
   are possessed (amber), and possessed towns march on your heartland. You give no orders: your
   towns exorcise what they can beat on their own. What you can do is tap a breach and make an
   offering (as many memories as the strike: every hit raises both) so they
@@ -48,7 +48,7 @@ which is what makes [legends](docs/LEGENDS.md) possible.
 | ⚙ | View: roads, clusters (zones), seams (province grid), the corner map |
 | ? | Help |
 | 🔮 | *(Kingdom)* Dowse: tap a spot on land you have opened, a compass cone points towards the nearest unopened relic (10, 20, 30… memories) |
-| 🧭 | *(Kingdom)* Solver: tap a province, it opens every provably safe cell there, slowly (3 memories a click) — never guessing, never crossing the border |
+| 🧭 | *(Kingdom)* Solvers: 🧭 then a province marks it, and a solver opens every provably safe cell there, slowly (3 memories a click), waiting for your guess when stuck. One solver to start, one more each time your towns double from 16 (16, 32, 64 …); 🧭 twice unmarks all |
 
 On desktop the **province map** sits in the corner (key **M**): click or drag to move, scroll to zoom.
 

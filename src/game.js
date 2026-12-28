@@ -90,6 +90,9 @@ class GameApp {
       seedBox: document.getElementById("seedBox"),
       toasts: document.getElementById("toasts"),
       hitsStat: document.getElementById("hitsStat"),
+      hitsLabel: document.getElementById("hitsLabel"),
+      hitsLedger: document.getElementById("hitsLedger"),
+      calmStat: document.getElementById("calmStat"),
       clearedStat: document.getElementById("clearedStat"),
       chunksStat: document.getElementById("chunksStat"),
       zoomStat: document.getElementById("zoomStat"),
@@ -125,6 +128,7 @@ class GameApp {
     this.heldRelics = new Set();
     this.urlStart = url.start; // autostart: first click applied once the app is ready
     document.body.dataset.mode = this.world.mode;
+    document.body.dataset.rules = this.world.rules;
     this.realm = new Realm(this.world);
     this.tickNo = 0;
     this.tickAccum = 0;
@@ -288,9 +292,21 @@ class GameApp {
       this.armPing(true);
     });
     this.renderer.assistTarget = () => this.assist;
+    this.renderer.marked = () => this.marks;
     this.ui.assistBtn.addEventListener("click", () => {
-      if (this.assist || this.assistArmed) this.stopAssist(this.assist ? (this.assist.target ? "⚑ The expedition turns back" : "🧭 Solver stopped") : null);
-      else this.armAssist(true);
+      if (this.kin) {
+        if (this.assist || this.assistArmed) this.stopAssist(this.assist ? "⚑ The expedition turns back" : null);
+        else this.armAssist(true);
+        return;
+      }
+      // Solvers: the button only marks. 🧭 then a province (un)marks it; 🧭 twice unmarks all.
+      if (!this.assistArmed) return this.armAssist(true);
+      this.armAssist(false);
+      if (this.marks.size) {
+        this.marks.clear();
+        this.flashToast("🧭 All solvers stop", "warn", 1800);
+        this.syncAssistBtn();
+      }
     });
     window.addEventListener("resize", () => this.layoutDock());
     window.addEventListener("keydown", (e) => {
@@ -680,6 +696,7 @@ class GameApp {
     this.fallen = false;
     this.ui.fallen.classList.remove("show");
     document.body.dataset.mode = this.world.mode;
+    document.body.dataset.rules = this.world.rules;
     this.setPaused(false);
     this.realm.reset();
     this.tickNo = 0;
@@ -737,14 +754,21 @@ class GameApp {
       const st = this.heartlandStatus(cx, cy);
       return `<i class="${st === "tainted" ? "foe" : st === "clean" ? "own" : ""}"></i>`;
     }).join("");
-    this.ui.hitsStat.textContent = this.world.hits;
-    this.ui.hitsStat.classList.toggle("danger", this.world.hits > 0);
-    if (this.world.mode === "kingdom" && this.world.rules === "live") {
+    const wrathful = this.world.mode === "kingdom" && this.world.rules === "live";
+    const shown = wrathful ? this.world.wrath() : this.world.hits;
+    this.ui.hitsStat.textContent = shown;
+    this.ui.hitsStat.classList.toggle("danger", shown > 0);
+    this.ui.hitsLabel.textContent = wrathful ? "Wrath" : "Hits";
+    if (wrathful) {
       let held = 0;
       for (const v of this.world.charges.values()) held += v;
-      this.ui.hitsStat.parentElement.title = `Mines hit: ${this.world.hits}. The sand's wrath: ${this.world.wrath()} (every breach strikes with it, an offering costs it). Calm spent: ${this.world.calm}; calm held: ${held} in ${this.world.charges.size} glowing 6s, 7s and 8s of restored provinces (tap one to spend it)`;
-    }
+      this.ui.hitsStat.parentElement.title = `The sand's wrath: ${shown} = ${this.world.hits} mines hit − ${this.world.calm} calm. Every breach strikes with it, and an offering costs it`;
+      this.ui.hitsLedger.textContent = this.world.hits;
+      this.ui.calmStat.textContent = this.world.calm;
+      this.ui.calmStat.parentElement.title = `Calm spent: ${this.world.calm}${held ? `; calm held: ${held} in ${this.world.charges.size} glowing high numbers of restored provinces (tap one to spend it)` : ""}`;
+    } else this.ui.hitsStat.parentElement.title = "Mines hit: each one disturbs the Sandborn";
     this.ui.solvedStat.textContent = this.world.solvedChunks;
+    if (!this.kin && this.marks) this.syncAssistBtn(); // the slots follow your towns
     this.ui.journalStat.textContent = this.journal.size;
     this.ui.journalStat.parentElement.title = `Echoes: ${this.journal.size} towns of ${formatSeed(this.world.seed)} reached in any age or save${this.recall ? "" : " (forgotten in this run: a clean run)"}`;
     this.ui.resourcesStat.textContent = this.world.balance;
@@ -873,8 +897,10 @@ class GameApp {
       case "m":
         out = null;
         break;
-      case "w": // a charged 6, 7 or 8 calms the wrath (spendCalm)
+      case "w": // a charged 7 or 8 (or a 6 of a goal-6 world) calms the wrath (spendCalm)
         out = w.spendCharge(ev[1], ev[2]);
+        // old logs: a 6 tapped when 6s still charged (they calm on restoration now): nothing to do
+        if (!out && w.goal !== 6 && w.getCellState(ev[1], ev[2]).revealed && w.countAdjacentMines(ev[1], ev[2]) === 6) out = { value: 0, calmed: 0 };
         if (!out) return null;
         break;
       case "R": // old logs: an echo returned by itself (now it is called by a tap, see refreshEchoes)
@@ -1326,7 +1352,7 @@ class GameApp {
     this.ui.lairNote.textContent =
       `${can ? `You have ${w.balance}.` : `You have ${w.balance} — not enough yet.`} ` +
       `Every hit you make raises both, the waves and the price.` +
-      (w.charges.size ? ` You hold ${[...w.charges.values()].reduce((a, b) => a + b, 0)} calm in glowing 6s, 7s and 8s: tap one to lower both.` : "");
+      (w.charges.size ? ` You hold ${[...w.charges.values()].reduce((a, b) => a + b, 0)} calm in glowing 7s and 8s: tap one to lower both.` : "");
     this.lairTarget = { gx, gy, cost };
     this.openModal(this.ui.lairModal);
   }
@@ -1392,9 +1418,15 @@ class GameApp {
       this.ui.assistBtn.innerHTML = exp
         ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4"/><path d="M6 4h11l-2.5 4L17 12H6"/></svg>'
         : '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>';
-      this.ui.assistBadge.textContent = exp ? `⚑ Tap a place for the expedition (${this.kin} kin, −${this.fee} a cell)` : "🧭 Tap a province for the solver";
     }
-    const on = this.assistArmed || !!this.assist;
+    if (exp) this.ui.assistBadge.textContent = `⚑ Tap a place for the expedition (${this.kin} kin, −${this.fee} a cell)`;
+    else {
+      const slots = this.solverSlots();
+      const used = this.marks ? this.marks.size : 0;
+      this.ui.assistBadge.textContent = `🧭 Tap a province to mark it for a solver (${used}/${slots} at work)${used ? " · 🧭 again: all stop" : ""}`;
+      this.ui.assistBtn.dataset.slots = used || slots > 1 ? `${used}/${slots}` : "";
+    }
+    const on = this.assistArmed || !!this.assist || (!exp && this.marks && this.marks.size > 0);
     this.ui.assistBtn.classList.toggle("active", on);
     this.ui.assistBtn.setAttribute("aria-pressed", String(on));
   }
@@ -1426,16 +1458,47 @@ class GameApp {
       this.flashToast(`⚑ ${this.kin} of your kin set out for ${cellAddress(cell.gx, cell.gy)}`, "success", 1800);
       return;
     }
-    this.assist = { cx, cy, queue: [], lastX: cell.gx, lastY: cell.gy };
+    // Solvers: toggle a mark on this province.
+    const key = `${cx},${cy}`;
+    if (this.marks.has(key)) {
+      this.marks.delete(key);
+      this.syncAssistBtn();
+      this.flashToast(`🧭 ${this.place(cx, cy)} unmarked`, "warn", 1600);
+      return;
+    }
+    const chunk = this.world.chunks.get(key);
+    if (chunk && chunk.disabled) {
+      this.flashToast(`🧭 ${this.place(cx, cy)} is already restored`, "warn", 1600);
+      return;
+    }
+    const slots = this.solverSlots();
+    if (this.marks.size >= slots) {
+      this.flashToast(`🧭 All ${slots} solvers are at work — unmark one (🧭, then its province). One more at ${this.nextSlotAt()} towns`, "warn", 2600);
+      return;
+    }
+    this.marks.set(key, { cx, cy, queue: [], lastX: cell.gx, lastY: cell.gy });
     this.act(["A", provinceName(cx, cy)]);
     this.assistAccum = CONFIG.ASSIST_STEP_MS; // first step right away
     this.syncAssistBtn();
-    this.flashToast(`🧭 Solver sweeping ${this.place(cx, cy)}`, "success", 1600);
+    this.flashToast(`🧭 A solver sweeps ${this.place(cx, cy)} (${this.marks.size}/${slots})`, "success", 1600);
+  }
+
+  // How many provinces solvers can work at once: 1, and one more each time your towns double
+  // from 16 (16, 32, 64, 128 ...). More people, more hands; towns lost take hands away.
+  solverSlots() {
+    if (!this.realm || this.world.mode !== "kingdom") return 1;
+    const towns = this.realm.settlements().filter((v) => v.owner === "player").length;
+    return towns >= 16 ? 1 + Math.floor(Math.log2(towns / 8)) : 1;
+  }
+
+  nextSlotAt() {
+    return 2 ** (this.solverSlots() + 3);
   }
 
   stopAssist(message, kind = "warn") {
     const was = this.assist;
     this.assist = null;
+    if (message === null && this.marks) this.marks.clear();
     if (this.assistArmed) this.armAssist(false);
     this.syncAssistBtn();
     if (was && message) this.flashToast(message, kind, 2400);
@@ -1576,19 +1639,44 @@ class GameApp {
     this.syncHUD();
   }
 
-  // One paced step: open the proven-safe cell nearest to the last one (zeros flood as usual).
+  // One paced step of the 🧭 solver: open the proven-safe cell nearest to the last one in its
+  // province (zeros flood as usual). It never gives up: with nothing safe (or no memories) it
+  // waits, looking again only once the board changed (your guess opens something), and stops
+  // when the province is swept clean or you tap 🧭.
   assistStep() {
-    if (this.assist.target) return this.expeditionStep();
-    const a = this.assist;
-    const closed = ([x, y]) => !this.world.getCellState(x, y).revealed;
+    if (this.assist && this.assist.target) this.expeditionStep();
+    for (const m of [...this.marks.values()]) this.solverStep(m);
+  }
+
+  solverStep(a) {
+    const w = this.world;
+    const fee = this.assistFee();
+    const name = this.place(a.cx, a.cy);
+    const mark = `${w.clearedCount}|${w.hits}`;
+    if (a.waiting && (a.waiting.why === "memories" ? w.balance < fee : a.waiting.mark === mark)) return;
+    const wait = (why, message) => {
+      if (!a.waiting || a.waiting.why !== why) this.flashToast(message, "warn", 2600);
+      a.waiting = { why, mark };
+    };
+    const closed = ([x, y]) => !w.getCellState(x, y).revealed;
     a.queue = a.queue.filter(closed);
     if (a.queue.length === 0) a.queue = solveProvince(this.assistView(), a.cx, a.cy, CONFIG.CHUNK_SIZE).safe;
-    const name = this.place(a.cx, a.cy);
     if (a.queue.length === 0) {
-      const chunk = this.world.chunks.get(`${a.cx},${a.cy}`);
-      if (chunk && chunk.safeLeft === 0) this.stopAssist(`🧭 ${name} swept clean`, "success");
-      else this.stopAssist(`🧭 ${name}: no safe move left — your call`);
+      const chunk = w.chunks.get(`${a.cx},${a.cy}`);
+      if (chunk && chunk.safeLeft === 0) {
+        this.marks.delete(`${a.cx},${a.cy}`);
+        this.syncAssistBtn();
+        this.flashToast(`🧭 ${name} swept clean`, "success", 2000);
+      } else wait("stuck", `🧭 ${name}: no safe move left — the solver waits for your guess`);
       return;
+    }
+    if (w.balance < fee) {
+      wait("memories", `🧭 ${name}: the solver waits for memories (${fee} per click)`);
+      return;
+    }
+    if (a.waiting) {
+      this.flashToast(`🧭 ${name}: the solver is back at work`, "success", 1600);
+      a.waiting = null;
     }
     let best = 0;
     let bestD = Infinity;
@@ -1600,11 +1688,6 @@ class GameApp {
       }
     });
     const [x, y] = a.queue[best];
-    const fee = this.assistFee();
-    if (this.world.balance < fee) {
-      this.stopAssist(`🧭 ${name}: out of memories (${fee} per click)`);
-      return;
-    }
     if (fee) this.renderer.addPopup(x, y, `−${fee}`, true);
     a.queue.splice(best, 1);
     a.lastX = x;
@@ -1707,8 +1790,9 @@ class GameApp {
       const lairs = solved.reduce((n, c) => n + this.world.chunks.get(`${c.cx},${c.cy}`).craters.length, 0);
       const charges = kingdom ? solved.reduce((n, c) => n + (c.charges || 0), 0) : 0;
       const total = kingdom ? solved.reduce((n, c) => n + (c.total || 0), 0) : 0;
-      const tail = (lairs ? ` · ${lairs === 1 ? "a breach" : lairs + " breaches"} closed` : "") + (charges ? ` · 🕊 ${total} calm in ${plural(charges, "high number")}, tap to spend` : "");
-      this.flashToast(`🛡️ ${what} — ${plural(mines, "mine")} disabled${tail}`, "success", charges ? 3400 : 2400);
+      const calm = kingdom ? solved.reduce((n, c) => n + (c.calm || 0), 0) : 0;
+      const tail = (lairs ? ` · ${lairs === 1 ? "a breach" : lairs + " breaches"} closed` : "") + (calm ? ` · its 6s calm the sand by ${calm}` : "") + (charges ? ` · 🕊 ${total} calm in ${plural(charges, "high number")}, tap to spend` : "");
+      this.flashToast(`🛡️ ${what} — ${plural(mines, "mine")} disabled${tail}`, "success", charges || calm ? 3400 : 2400);
     } else if (!kingdom) {
       const tail = clean.length === solved.length ? "clean" : clean.length === 0 ? "after a hit" : `${clean.length} clean`;
       this.flashToast(`🛡️ ${what} ${tail} — ${plural(mines, "mine")} disabled`, clean.length ? "success" : "warn", 2400);
@@ -1728,6 +1812,7 @@ class GameApp {
 
   // A new world: its grain's journal, and whether remembered towns return in it.
   startMemories() {
+    this.marks = new Map(); // "cx,cy" -> a solver at work there: { cx, cy, queue, lastX, lastY, waiting }
     const x = this.extras || {};
     this.kin = this.ui.modeSelect.value === "kingdom" ? x.kin || 0 : 0; // explorers per expedition step (0: the solver)
     this.fee = x.fee != null ? x.fee : CONFIG.ASSIST_FEE; // memories per solver / expedition cell
@@ -1969,7 +2054,7 @@ class GameApp {
       this.lastPocketUpdate = now;
       this.processUpdate();
     }
-    if (this.assist && !this.paused && !this.modal && !this.fallen) {
+    if ((this.assist || this.marks.size) && !this.paused && !this.modal && !this.fallen) {
       this.assistAccum += dt;
       if (this.assistAccum >= CONFIG.ASSIST_STEP_MS) {
         this.assistAccum = 0;

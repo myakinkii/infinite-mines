@@ -401,6 +401,21 @@ body.paused canvas { cursor: grab; }
 #assistBtn { color: var(--accent-soft); border-color: rgb(var(--accent-rgb) / 0.45); }
 #pingBtn { color: var(--ping); border-color: rgb(var(--ping-rgb) / 0.45); }
 #assistBtn.active { background: rgb(var(--accent-rgb) / 0.22); border-color: var(--accent); }
+#assistBtn { position: relative; }
+#assistBtn[data-slots]:not([data-slots=""])::after {
+  content: attr(data-slots);
+  position: absolute;
+  right: -6px;
+  bottom: -4px;
+  padding: 1px 4px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid rgb(var(--accent-rgb) / 0.6);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+}
 #pingBtn.active { background: rgb(var(--ping-rgb) / 0.22); border-color: var(--ping); }
 
 .modal {
@@ -729,6 +744,7 @@ button.primary:hover {
 
 
 /* Kingdom-only controls and stats are hidden in classic mode. */
+body:not([data-mode="kingdom"][data-rules="live"]) .wrath-only { display: none; }
 body[data-mode="classic"] .kingdom-only {
   display: none;
 }
