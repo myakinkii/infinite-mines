@@ -1646,6 +1646,15 @@ class GameApp {
   assistStep() {
     if (this.assist && this.assist.target) this.expeditionStep();
     for (const m of [...this.marks.values()]) this.solverStep(m);
+    // One toast when every marked province waits (until one of them gets back to work).
+    const all = [...this.marks.values()];
+    const idle = all.length > 0 && all.every((m) => m.waiting);
+    if (idle && !this.solversIdle) {
+      const broke = all.every((m) => m.waiting.why === "memories");
+      const who = all.length === 1 ? `the solver in ${this.place(all[0].cx, all[0].cy)} waits` : `all ${all.length} solvers wait`;
+      this.flashToast(broke ? `🧭 ${who} for memories (${this.assistFee()} per click)` : `🧭 No safe move left — ${who} for your guess`, "warn", 2600);
+    }
+    this.solversIdle = idle;
   }
 
   solverStep(a) {
@@ -1654,10 +1663,8 @@ class GameApp {
     const name = this.place(a.cx, a.cy);
     const mark = `${w.clearedCount}|${w.hits}`;
     if (a.waiting && (a.waiting.why === "memories" ? w.balance < fee : a.waiting.mark === mark)) return;
-    const wait = (why, message) => {
-      if (!a.waiting || a.waiting.why !== why) this.flashToast(message, "warn", 2600);
-      a.waiting = { why, mark };
-    };
+    // No toast per solver: the faint outline shows it. assistStep speaks when all of them wait.
+    const wait = (why) => (a.waiting = { why, mark });
     const closed = ([x, y]) => !w.getCellState(x, y).revealed;
     a.queue = a.queue.filter(closed);
     if (a.queue.length === 0) a.queue = solveProvince(this.assistView(), a.cx, a.cy, CONFIG.CHUNK_SIZE).safe;
@@ -1667,17 +1674,14 @@ class GameApp {
         this.marks.delete(`${a.cx},${a.cy}`);
         this.syncAssistBtn();
         this.flashToast(`🧭 ${name} swept clean`, "success", 2000);
-      } else wait("stuck", `🧭 ${name}: no safe move left — the solver waits for your guess`);
+      } else wait("stuck");
       return;
     }
     if (w.balance < fee) {
-      wait("memories", `🧭 ${name}: the solver waits for memories (${fee} per click)`);
+      wait("memories");
       return;
     }
-    if (a.waiting) {
-      this.flashToast(`🧭 ${name}: the solver is back at work`, "success", 1600);
-      a.waiting = null;
-    }
+    a.waiting = null;
     let best = 0;
     let bestD = Infinity;
     a.queue.forEach(([x, y], i) => {
